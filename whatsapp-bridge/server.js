@@ -135,6 +135,7 @@ function getBrowserExecutablePath() {
   if (process.env.PUPPETEER_EXECUTABLE_PATH) {
     return process.env.PUPPETEER_EXECUTABLE_PATH;
   }
+  const localAppData = process.env.LOCALAPPDATA || '';
   const possiblePaths = [
     // Linux / Docker / Render
     '/usr/bin/chromium',
@@ -145,11 +146,17 @@ function getBrowserExecutablePath() {
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
     '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
-    // Windows
+    // Windows (system and per-user installs)
     'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
     'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    ...(localAppData
+      ? [
+          path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+          path.join(localAppData, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        ]
+      : []),
   ];
 
   for (const p of possiblePaths) {
@@ -204,14 +211,14 @@ function createClient(version, customClientId) {
 
   const newClient = new Client({
     authStrategy: new SafeLocalAuth(authOptions),
+    // Load live web.whatsapp.com natively without CDP request interception, which can stall MMS media uploads.
     webVersionCache: {
-      type: 'remote',
-      remotePath: `https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/${targetVersion}.html`,
+      type: 'none',
     },
     puppeteer: {
       ...getPuppeteerArgs(),
       userAgent:
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
     },
   });
 
@@ -663,34 +670,60 @@ function withPromiseTimeout(promise, ms, label) {
   });
 }
 
+function extractSerializedId(idObj) {
+  if (!idObj) return null;
+  if (typeof idObj === 'string') return idObj;
+  return idObj._serialized || idObj.$1 || idObj.id || null;
+}
+
 async function resolveWhatsAppChatId(phone) {
   const fallbackChatId = formatChatId(phone);
   if (!fallbackChatId) return null;
   const digits = fallbackChatId.replace(/@c\.us$/, '');
+  const startedAt = Date.now();
   try {
     const numberId = await withPromiseTimeout(client.getNumberId(digits), 10000, 'WhatsApp number lookup');
-    if (numberId && numberId._serialized) {
-      return numberId._serialized;
+    const serialized = extractSerializedId(numberId);
+    if (serialized) {
+      console.log(`🔎 Resolved ${digits} -> ${serialized} in ${Date.now() - startedAt}ms`);
+      return serialized;
     }
     const err = new Error(`Phone number ${digits} is not registered on WhatsApp.`);
     err.statusCode = 400;
     throw err;
   } catch (err) {
     if (err && err.statusCode === 400) throw err;
-    console.warn('⚠️ getNumberId fallback to standard chatId:', err.message);
+    console.warn(`⚠️ getNumberId fallback (${Date.now() - startedAt}ms):`, err.message);
     return fallbackChatId;
   }
 }
 
+let isRecoveringClient = false;
 function handleSendError(res, label, error) {
   console.error(`❌ Error ${label}:`, error);
   const errMsg = error?.message || String(error);
-  if (errMsg.includes('detached Frame') || errMsg.includes('Session closed') || errMsg.includes('Execution context was destroyed')) {
-    console.warn('🔄 Detached frame or stale browser detected. Auto-reloading client...');
+  if (
+    !isRecoveringClient &&
+    (errMsg.includes('detached Frame') ||
+      errMsg.includes('Session closed') ||
+      errMsg.includes('Execution context was destroyed') ||
+      errMsg.includes('Target closed'))
+  ) {
+    isRecoveringClient = true;
+    console.warn('🔄 Detached frame or stale browser detected. Restarting browser session...');
     clientReady = false;
-    if (client) {
-      client.initialize().catch((e) => console.error('Auto-reinit error:', e));
-    }
+    const oldClient = client;
+    client = null;
+    Promise.resolve()
+      .then(() => oldClient?.destroy?.().catch(() => {}))
+      .then(() => {
+        terminateOrphanedWwebjsBrowser();
+        return startClientSession();
+      })
+      .catch((e) => console.error('Auto-reinit error:', e))
+      .finally(() => {
+        isRecoveringClient = false;
+      });
   }
   return res.status(error?.statusCode || 500).json({
     success: false,
@@ -742,6 +775,7 @@ app.post('/send-file', async (req, res) => {
     );
 
     console.log(`📤 Sending file to ${chatId} (${filename || 'Invoice'}, ${resolvedMime})...`);
+    const sendStartedAt = Date.now();
 
     const sentMessage = await withPromiseTimeout(
       client.sendMessage(chatId, media, {
@@ -749,12 +783,12 @@ app.post('/send-file', async (req, res) => {
         sendMediaAsDocument: resolvedMime.includes('pdf'),
         sendSeen: false,
       }),
-      35000,
+      55000,
       'WhatsApp file send'
     );
 
-    const msgId = sentMessage?.id?._serialized || sentMessage?.id?.id || 'sent_' + Date.now();
-    console.log(`✅ File sent successfully to ${chatId}! Message ID: ${msgId}`);
+    const msgId = extractSerializedId(sentMessage?.id) || 'sent_' + Date.now();
+    console.log(`✅ File sent successfully to ${chatId} in ${Date.now() - sendStartedAt}ms! Message ID: ${msgId}`);
 
     res.json({
       success: true,
@@ -792,7 +826,7 @@ app.post('/send-text', async (req, res) => {
       25000,
       'WhatsApp text send'
     );
-    const msgId = sentMessage?.id?._serialized || sentMessage?.id?.id || 'sent_' + Date.now();
+    const msgId = extractSerializedId(sentMessage?.id) || 'sent_' + Date.now();
     res.json({ success: true, messageId: msgId });
   } catch (error) {
     return handleSendError(res, 'sending WhatsApp text', error);

@@ -281,7 +281,7 @@ export async function sendInvoiceFileViaBridge({
       headers: {
         'Content-Type': 'application/json',
       },
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(65000),
       body: JSON.stringify({
         phone,
         base64: base64Data,
