@@ -642,6 +642,56 @@ app.post('/api/orders/clear', (req, res) => {
   res.json({ success: true, cleared: count });
 });
 
+function withPromiseTimeout(promise, ms, label) {
+  let timer;
+  return new Promise((resolve, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`${label} timed out after ${Math.round(ms / 1000)}s`);
+      err.statusCode = 504;
+      reject(err);
+    }, ms);
+    promise.then(
+      (val) => { clearTimeout(timer); resolve(val); },
+      (err) => { clearTimeout(timer); reject(err); }
+    );
+  });
+}
+
+async function resolveWhatsAppChatId(phone) {
+  const fallbackChatId = formatChatId(phone);
+  if (!fallbackChatId) return null;
+  const digits = fallbackChatId.replace(/@c\.us$/, '');
+  try {
+    const numberId = await withPromiseTimeout(client.getNumberId(digits), 10000, 'WhatsApp number lookup');
+    if (numberId && numberId._serialized) {
+      return numberId._serialized;
+    }
+    const err = new Error(`Phone number ${digits} is not registered on WhatsApp.`);
+    err.statusCode = 400;
+    throw err;
+  } catch (err) {
+    if (err && err.statusCode === 400) throw err;
+    console.warn('⚠️ getNumberId fallback to standard chatId:', err.message);
+    return fallbackChatId;
+  }
+}
+
+function handleSendError(res, label, error) {
+  console.error(`❌ Error ${label}:`, error);
+  const errMsg = error?.message || String(error);
+  if (errMsg.includes('detached Frame') || errMsg.includes('Session closed') || errMsg.includes('Execution context was destroyed')) {
+    console.warn('🔄 Detached frame or stale browser detected. Auto-reloading client...');
+    clientReady = false;
+    if (client) {
+      client.initialize().catch((e) => console.error('Auto-reinit error:', e));
+    }
+  }
+  return res.status(error?.statusCode || 500).json({
+    success: false,
+    error: errMsg || 'Failed to send WhatsApp message.',
+  });
+}
+
 // 3. Send File (PDF or Image)
 app.post('/send-file', async (req, res) => {
   try {
@@ -662,19 +712,21 @@ app.post('/send-file', async (req, res) => {
       return res.status(400).json({ success: false, error: 'File base64 data is required.' });
     }
 
-    const chatId = formatChatId(phone);
+    const chatId = await resolveWhatsAppChatId(phone);
     if (!chatId) {
       return res.status(400).json({ success: false, error: 'Invalid phone number.' });
     }
 
-    // Clean base64 string if it contains data URL prefix
+    // Clean base64 string if it contains data URL prefix (strip ;filename=... from jsPDF datauristring)
     let cleanBase64 = base64;
     let resolvedMime = mimetype || 'application/pdf';
 
     if (base64.startsWith('data:')) {
       const parts = base64.split(';base64,');
-      resolvedMime = parts[0].replace('data:', '');
-      cleanBase64 = parts[1];
+      if (parts.length >= 2) {
+        resolvedMime = parts[0].replace('data:', '').split(';')[0].trim() || resolvedMime;
+        cleanBase64 = parts[1];
+      }
     }
 
     const media = new MessageMedia(
@@ -683,12 +735,17 @@ app.post('/send-file', async (req, res) => {
       filename || (resolvedMime.includes('image') ? 'Invoice.jpg' : 'Invoice.pdf')
     );
 
-    console.log(`📤 Sending file to ${chatId} (${filename || 'Invoice'})...`);
+    console.log(`📤 Sending file to ${chatId} (${filename || 'Invoice'}, ${resolvedMime})...`);
 
-    const sentMessage = await client.sendMessage(chatId, media, {
-      caption: caption || '',
-      sendMediaAsDocument: resolvedMime.includes('pdf'), // Send PDFs as documents
-    });
+    const sentMessage = await withPromiseTimeout(
+      client.sendMessage(chatId, media, {
+        caption: caption || '',
+        sendMediaAsDocument: resolvedMime.includes('pdf'),
+        sendSeen: false,
+      }),
+      35000,
+      'WhatsApp file send'
+    );
 
     const msgId = sentMessage?.id?._serialized || sentMessage?.id?.id || 'sent_' + Date.now();
     console.log(`✅ File sent successfully to ${chatId}! Message ID: ${msgId}`);
@@ -699,19 +756,7 @@ app.post('/send-file', async (req, res) => {
       phone: chatId,
     });
   } catch (error) {
-    console.error('❌ Error sending WhatsApp file:', error);
-    const errMsg = error.message || String(error);
-    if (errMsg.includes('detached Frame') || errMsg.includes('Session closed') || errMsg.includes('Execution context was destroyed')) {
-      console.warn('🔄 Detached frame or stale browser detected. Auto-reloading client...');
-      clientReady = false;
-      if (client) {
-        client.initialize().catch((e) => console.error('Auto-reinit error:', e));
-      }
-    }
-    res.status(500).json({
-      success: false,
-      error: errMsg || 'Failed to send WhatsApp message.',
-    });
+    return handleSendError(res, 'sending WhatsApp file', error);
   }
 });
 
@@ -727,25 +772,24 @@ app.post('/send-text', async (req, res) => {
       });
     }
 
-    const chatId = formatChatId(phone);
-    if (!chatId || !message) {
+    if (!phone || !message) {
       return res.status(400).json({ success: false, error: 'Phone and message are required.' });
     }
 
-    const sentMessage = await client.sendMessage(chatId, message);
+    const chatId = await resolveWhatsAppChatId(phone);
+    if (!chatId) {
+      return res.status(400).json({ success: false, error: 'Invalid phone number.' });
+    }
+
+    const sentMessage = await withPromiseTimeout(
+      client.sendMessage(chatId, message, { sendSeen: false }),
+      25000,
+      'WhatsApp text send'
+    );
     const msgId = sentMessage?.id?._serialized || sentMessage?.id?.id || 'sent_' + Date.now();
     res.json({ success: true, messageId: msgId });
   } catch (error) {
-    console.error('❌ Error sending WhatsApp text:', error);
-    const errMsg = error.message || String(error);
-    if (errMsg.includes('detached Frame') || errMsg.includes('Session closed') || errMsg.includes('Execution context was destroyed')) {
-      console.warn('🔄 Detached frame or stale browser detected. Auto-reloading client...');
-      clientReady = false;
-      if (client) {
-        client.initialize().catch((e) => console.error('Auto-reinit error:', e));
-      }
-    }
-    res.status(500).json({ success: false, error: errMsg });
+    return handleSendError(res, 'sending WhatsApp text', error);
   }
 });
 

@@ -79,6 +79,23 @@ export function getWhatsAppBridgeQrUrl(): string {
   return `${getWhatsAppBridgeBaseUrl()}/qr`;
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`)), ms);
+    promise.then(
+      (val) => {
+        if (timer) clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        if (timer) clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 export interface BridgeStatus {
   connected: boolean;
   hasQr: boolean;
@@ -175,22 +192,26 @@ export async function sendInvoiceFileViaBridge({
     try {
       // Primary: html-to-image uses native browser SVG foreignObject rendering.
       // It eliminates all text kerning, missing spaces, and overlapping bugs.
-      const dataUrl = await toJpeg(element, {
-        quality: 0.95,
-        pixelRatio: 2,
-        backgroundColor: '#ffffff',
-        width: width,
-        height: height,
-        style: {
-          position: 'static',
-          left: '0px',
-          top: '0px',
-          margin: '0px',
-          opacity: '1',
-          visibility: 'visible',
-          display: 'block',
-        },
-      });
+      const dataUrl = await withTimeout(
+        toJpeg(element, {
+          quality: 0.95,
+          pixelRatio: 2,
+          backgroundColor: '#ffffff',
+          width: width,
+          height: height,
+          style: {
+            position: 'static',
+            left: '0px',
+            top: '0px',
+            margin: '0px',
+            opacity: '1',
+            visibility: 'visible',
+            display: 'block',
+          },
+        }),
+        10000,
+        'Invoice capture'
+      );
 
       if (format === 'IMAGE') {
         base64Data = dataUrl;
@@ -213,21 +234,25 @@ export async function sendInvoiceFileViaBridge({
     } catch (renderError) {
       console.warn('html-to-image failed, falling back to html2canvas:', renderError);
 
-      const canvas = await html2canvas(element, {
-        scale: 2,
-        useCORS: true,
-        logging: false,
-        backgroundColor: '#ffffff',
-        width: width,
-        height: height,
-        onclone: (clonedDoc, clonedElement) => {
-          clonedElement.style.position = 'static';
-          clonedElement.style.left = '0px';
-          clonedElement.style.top = '0px';
-          clonedElement.style.opacity = '1';
-          clonedElement.style.display = 'block';
-        },
-      });
+      const canvas = await withTimeout(
+        html2canvas(element, {
+          scale: 2,
+          useCORS: true,
+          logging: false,
+          backgroundColor: '#ffffff',
+          width: width,
+          height: height,
+          onclone: (clonedDoc, clonedElement) => {
+            clonedElement.style.position = 'static';
+            clonedElement.style.left = '0px';
+            clonedElement.style.top = '0px';
+            clonedElement.style.opacity = '1';
+            clonedElement.style.display = 'block';
+          },
+        }),
+        12000,
+        'Canvas invoice capture'
+      );
 
       if (format === 'IMAGE') {
         base64Data = canvas.toDataURL('image/jpeg', 0.95);
@@ -256,6 +281,7 @@ export async function sendInvoiceFileViaBridge({
       headers: {
         'Content-Type': 'application/json',
       },
+      signal: AbortSignal.timeout(45000),
       body: JSON.stringify({
         phone,
         base64: base64Data,
@@ -278,7 +304,10 @@ export async function sendInvoiceFileViaBridge({
       messageId: result.messageId,
     };
   } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : 'Unknown error during WhatsApp file sending.';
+    const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    const errorMsg = isTimeout
+      ? 'WhatsApp send timed out. Please verify WhatsApp is connected on your phone and retry.'
+      : (err instanceof Error ? err.message : 'Unknown error during WhatsApp file sending.');
     return { success: false, error: errorMsg };
   }
 }
@@ -310,6 +339,7 @@ export async function sendWhatsAppTextMessageViaBridge({
       headers: {
         'Content-Type': 'application/json',
       },
+      signal: AbortSignal.timeout(35000),
       body: JSON.stringify({
         phone,
         message,
