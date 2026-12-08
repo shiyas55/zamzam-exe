@@ -55,15 +55,18 @@ app.on('activate', showWindow);
 function startWhatsAppBridge() {
   const waDir = app.isPackaged ? path.join(process.resourcesPath, 'whatsapp-bridge') : path.join(root, 'whatsapp-bridge');
   const waEntry = path.join(waDir, 'server.js');
-  if (!fs.existsSync(waEntry) || !fs.existsSync(path.join(waDir, 'node_modules'))) return;
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const logPath = path.join(dataDir, 'whatsapp-bridge.log');
+  if (fs.existsSync(logPath) && fs.statSync(logPath).size > 5 * 1024 * 1024) fs.renameSync(logPath, `${logPath}.previous`);
+  const log = fs.createWriteStream(logPath, { flags: 'a', mode: 0o600 });
+  if (!fs.existsSync(waEntry) || !fs.existsSync(path.join(waDir, 'node_modules'))) {
+    log.end(`WhatsApp bridge missing at ${waDir} (entry=${fs.existsSync(waEntry)}, node_modules=${fs.existsSync(path.join(waDir, 'node_modules'))})\n`);
+    return;
+  }
   const waWorkDir = path.join(dataDir, 'whatsapp-bridge');
   const waAuthDir = path.join(dataDir, 'whatsapp-auth');
   fs.mkdirSync(waWorkDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(waAuthDir, { recursive: true, mode: 0o700 });
-  const logPath = path.join(dataDir, 'whatsapp-bridge.log');
-  if (fs.existsSync(logPath) && fs.statSync(logPath).size > 5 * 1024 * 1024) fs.renameSync(logPath, `${logPath}.previous`);
-  const log = fs.createWriteStream(logPath, { flags: 'a', mode: 0o600 });
   waStopped = false;
   waBridge = spawn(process.execPath, [waEntry], {
     cwd: waWorkDir,
@@ -83,6 +86,22 @@ function startWhatsAppBridge() {
   waBridge.on('exit', () => { waStopped = true; log.end(); });
 }
 
+function attachQrWindowHandlers(qrWin) {
+  qrWin.webContents.on('will-navigate', (event, url) => {
+    if (!/^http:\/\/(localhost|127\.0\.0\.1):3005\//.test(url) && !url.startsWith('data:')) event.preventDefault();
+  });
+  qrWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  qrWin.webContents.on('did-fail-load', (_event, errorCode, _desc, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3 || qrWin.isDestroyed()) return;
+    if (!/^http:\/\/(localhost|127\.0\.0\.1):3005\//.test(validatedURL || '')) return;
+    const loadingHtml = '<!doctype html><html><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0f172a;color:#e2e8f0;font-family:system-ui,sans-serif;text-align:center;padding:24px"><div><h2 style="margin:0 0 8px;color:#fff">Starting WhatsApp Bridge...</h2><p style="margin:0;color:#94a3b8;font-size:14px">Connecting to local service on port 3005. Retrying automatically...</p></div></body></html>';
+    void qrWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(loadingHtml)}`);
+    setTimeout(() => {
+      if (!qrWin.isDestroyed()) void qrWin.loadURL('http://localhost:3005/qr');
+    }, 1500);
+  });
+}
+
 function openWhatsAppQrWindow() {
   const qrWin = new BrowserWindow({
     parent: window && !window.isDestroyed() ? window : undefined,
@@ -90,13 +109,11 @@ function openWhatsAppQrWindow() {
     height: 760,
     title: 'Zamzam WhatsApp QR',
     autoHideMenuBar: true,
+    backgroundColor: '#0f172a',
     icon: path.join(root, 'icon.ico'),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
-  qrWin.webContents.on('will-navigate', (event, url) => {
-    if (!/^http:\/\/(localhost|127\.0\.0\.1):3005\//.test(url)) event.preventDefault();
-  });
-  qrWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  attachQrWindowHandlers(qrWin);
   void qrWin.loadURL('http://localhost:3005/qr');
 }
 
@@ -210,6 +227,7 @@ if (single) app.whenReady().then(async () => {
       height: 760,
       title: 'Zamzam WhatsApp QR',
       autoHideMenuBar: true,
+      backgroundColor: '#0f172a',
       icon: path.join(root, 'icon.ico'),
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: undefined }
     } };
@@ -218,9 +236,11 @@ if (single) app.whenReady().then(async () => {
   });
   window.webContents.on('did-create-window', (child, details) => {
     const isBridgeQr = /^http:\/\/(localhost|127\.0\.0\.1):3005(\/|$)/.test(details?.url || '');
-    child.webContents.on('will-navigate', (event, url) => {
-      if (!isBridgeQr || !/^http:\/\/(localhost|127\.0\.0\.1):3005\//.test(url)) event.preventDefault();
-    });
+    if (isBridgeQr) {
+      attachQrWindowHandlers(child);
+      return;
+    }
+    child.webContents.on('will-navigate', event => event.preventDefault());
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   });
   window.on('close', event => { if (!quitting) { event.preventDefault(); window.hide(); } });

@@ -53,9 +53,15 @@
         "from": "whatsapp-bridge",
         "to": "whatsapp-bridge",
         "filter": [
-          "**/*",
-          "!.wwebjs_auth/**",
-          "!.wwebjs_cache/**"
+          "package.json",
+          "server.js"
+        ]
+      },
+      {
+        "from": "whatsapp-bridge/node_modules",
+        "to": "whatsapp-bridge/node_modules",
+        "filter": [
+          "**/*"
         ]
       }
     ],

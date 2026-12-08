@@ -1702,12 +1702,25 @@ export const SettingsPage: React.FC = () => {
                         gap: '0.4rem',
                       }}
                     >
-                      <div>
-                        💡 <b>On Main Server PC:</b> Run <code>start_whatsapp_bridge.bat</code> (Windows) or <code>./start_whatsapp_bridge_mac.sh</code> (Mac) to start the bridge.
-                      </div>
-                      <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem', lineHeight: '1.4' }}>
-                        🌐 <b>On Client PC:</b> The WhatsApp Bridge runs on the main Server PC. Ensure the Server PC has <code>start_whatsapp_bridge.bat</code> active, port 3005 is allowed in Windows Firewall, and the Bridge URL above points to the Server PC's IP address.
-                      </div>
+                      {window.electron?.isElectron ? (
+                        <>
+                          <div>
+                            💡 <b>Built-in WhatsApp Bridge:</b> Runs automatically inside Zamzam Foods on port 3005 (uses Microsoft Edge or Google Chrome). Click <b>Link WhatsApp (Scan QR)</b> or <b>Refresh Status</b> after a few seconds.
+                          </div>
+                          <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem', lineHeight: '1.4' }}>
+                            🌐 <b>First-time link:</b> Scan the QR code from <b>WhatsApp &rarr; Linked Devices</b> on your phone. Your session is saved locally across restarts.
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div>
+                            💡 <b>On Main Server PC:</b> Run <code>start_whatsapp_bridge.bat</code> (Windows) or <code>./start_whatsapp_bridge_mac.sh</code> (Mac) to start the bridge.
+                          </div>
+                          <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem', lineHeight: '1.4' }}>
+                            🌐 <b>On Client PC:</b> The WhatsApp Bridge runs on the main Server PC. Ensure the Server PC has <code>start_whatsapp_bridge.bat</code> active, port 3005 is allowed in Windows Firewall, and the Bridge URL above points to the Server PC's IP address.
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
