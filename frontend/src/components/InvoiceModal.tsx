@@ -188,11 +188,16 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
         setTimeout(() => setWhatsAppFileStatus(null), 4000);
       } else {
         setWhatsAppFileStatus(null);
-        const openQr = window.confirm(
-          `${res.error}\n\nWould you like to open the WhatsApp QR Code page on your laptop now to connect?`
-        );
-        if (openQr) {
-          window.open(getWhatsAppBridgeQrUrl(), '_blank');
+        const msg = res.error || 'Failed to send WhatsApp bill.';
+        if (/not linked|not reachable|not connected/i.test(msg)) {
+          const openQr = window.confirm(
+            `${msg}\n\nWould you like to open the WhatsApp QR Code page on your laptop now to connect?`
+          );
+          if (openQr) {
+            window.open(getWhatsAppBridgeQrUrl(), '_blank');
+          }
+        } else {
+          alert(msg);
         }
       }
     } catch (err: unknown) {

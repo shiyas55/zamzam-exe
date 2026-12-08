@@ -169,13 +169,19 @@ function getPuppeteerArgs() {
     '--disable-dev-shm-usage',
     '--disable-accelerated-2d-canvas',
     '--no-first-run',
-    '--no-zygote',
     '--disable-gpu',
     '--disable-extensions',
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
   ];
+  if (process.platform === 'linux') {
+    args.push('--no-zygote');
+  }
   const executablePath = getBrowserExecutablePath();
   const config = {
     headless: true,
+    protocolTimeout: 240000,
     args,
   };
   if (executablePath) {
