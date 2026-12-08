@@ -8,7 +8,7 @@ const readline = require('node:readline');
 app.setName('Zamzam Foods');
 const single = app.requestSingleInstanceLock();
 if (!single) app.quit();
-let window, tray, backend, quitting = false, stopped = false;
+let window, tray, backend, waBridge, quitting = false, stopped = false, waStopped = true;
 const token = crypto.randomBytes(48).toString('hex');
 const root = path.resolve(__dirname, '..');
 const dataDir = process.env.ZAMZAM_DATA_DIR || path.join(app.getPath('userData'), 'workspace');
@@ -52,6 +52,54 @@ function showWindow() {
 app.on('second-instance', showWindow);
 app.on('activate', showWindow);
 
+function startWhatsAppBridge() {
+  const waDir = app.isPackaged ? path.join(process.resourcesPath, 'whatsapp-bridge') : path.join(root, 'whatsapp-bridge');
+  const waEntry = path.join(waDir, 'server.js');
+  if (!fs.existsSync(waEntry) || !fs.existsSync(path.join(waDir, 'node_modules'))) return;
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const waWorkDir = path.join(dataDir, 'whatsapp-bridge');
+  const waAuthDir = path.join(dataDir, 'whatsapp-auth');
+  fs.mkdirSync(waWorkDir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(waAuthDir, { recursive: true, mode: 0o700 });
+  const logPath = path.join(dataDir, 'whatsapp-bridge.log');
+  if (fs.existsSync(logPath) && fs.statSync(logPath).size > 5 * 1024 * 1024) fs.renameSync(logPath, `${logPath}.previous`);
+  const log = fs.createWriteStream(logPath, { flags: 'a', mode: 0o600 });
+  waStopped = false;
+  waBridge = spawn(process.execPath, [waEntry], {
+    cwd: waWorkDir,
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      PORT: '3005',
+      ZAMZAM_WA_AUTH_DIR: waAuthDir,
+      ZAMZAM_WA_PARENT_WATCH: '1',
+    },
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  waBridge.stdout.pipe(log, { end: false });
+  waBridge.stderr.pipe(log, { end: false });
+  waBridge.on('error', err => { waStopped = true; log.write(`Bridge spawn error: ${err.message}\n`); });
+  waBridge.on('exit', () => { waStopped = true; log.end(); });
+}
+
+function openWhatsAppQrWindow() {
+  const qrWin = new BrowserWindow({
+    parent: window && !window.isDestroyed() ? window : undefined,
+    width: 540,
+    height: 760,
+    title: 'Zamzam WhatsApp QR',
+    autoHideMenuBar: true,
+    icon: path.join(root, 'icon.ico'),
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  qrWin.webContents.on('will-navigate', (event, url) => {
+    if (!/^http:\/\/(localhost|127\.0\.0\.1):3005\//.test(url)) event.preventDefault();
+  });
+  qrWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  void qrWin.loadURL('http://localhost:3005/qr');
+}
+
 function startBackend() {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const logPath = path.join(dataDir, 'desktop.log');
@@ -90,6 +138,7 @@ function startBackend() {
 
 if (single) app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
+  startWhatsAppBridge();
   const origin = await startBackend();
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [`${origin}/*`] }, (details, callback) => {
@@ -155,11 +204,23 @@ if (single) app.whenReady().then(async () => {
     if (url === 'about:blank') return { action: 'allow', overrideBrowserWindowOptions: {
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: undefined }
     } };
+    if (/^http:\/\/(localhost|127\.0\.0\.1):3005(\/|$)/.test(url)) return { action: 'allow', overrideBrowserWindowOptions: {
+      parent: window,
+      width: 540,
+      height: 760,
+      title: 'Zamzam WhatsApp QR',
+      autoHideMenuBar: true,
+      icon: path.join(root, 'icon.ico'),
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: undefined }
+    } };
     if (/^https:\/\/(wa\.me|api\.whatsapp\.com|web\.whatsapp\.com)\//.test(url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
-  window.webContents.on('did-create-window', child => {
-    child.webContents.on('will-navigate', event => event.preventDefault());
+  window.webContents.on('did-create-window', (child, details) => {
+    const isBridgeQr = /^http:\/\/(localhost|127\.0\.0\.1):3005(\/|$)/.test(details?.url || '');
+    child.webContents.on('will-navigate', (event, url) => {
+      if (!isBridgeQr || !/^http:\/\/(localhost|127\.0\.0\.1):3005\//.test(url)) event.preventDefault();
+    });
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   });
   window.on('close', event => { if (!quitting) { event.preventDefault(); window.hide(); } });
@@ -169,6 +230,7 @@ if (single) app.whenReady().then(async () => {
   tray.setToolTip('Zamzam Foods — local database and hourly backup');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Zamzam Foods', click: showWindow },
+    { label: 'Open WhatsApp QR', click: openWhatsAppQrWindow },
     { label: 'Open workspace folder', click: () => shell.openPath(dataDir) },
     ...(process.platform === 'win32' ? [{ label: 'Start at Windows sign-in', type: 'checkbox',
       checked: app.getLoginItemSettings().openAtLogin, click: item => app.setLoginItemSettings({ openAtLogin: item.checked }) }] : []),
@@ -185,10 +247,18 @@ if (single) app.whenReady().then(async () => {
 app.on('window-all-closed', () => { /* Tray owns the backend lifetime. */ });
 app.on('before-quit', event => {
   quitting = true;
+  if (waBridge && !waStopped) {
+    try { waBridge.stdin.end(); } catch {}
+  }
   if (backend && !stopped) {
     event.preventDefault();
     // EOF lets Python drain requests and stop PostgreSQL cleanly.
     backend.stdin.end();
-    backend.once('exit', () => app.quit());
+    backend.once('exit', () => {
+      if (waBridge && !waStopped) {
+        try { waBridge.kill(); } catch {}
+      }
+      app.quit();
+    });
   }
 });

@@ -48,6 +48,15 @@
       {
         "from": "frontend/dist",
         "to": "frontend"
+      },
+      {
+        "from": "whatsapp-bridge",
+        "to": "whatsapp-bridge",
+        "filter": [
+          "**/*",
+          "!.wwebjs_auth/**",
+          "!.wwebjs_cache/**"
+        ]
       }
     ],
     "win": {

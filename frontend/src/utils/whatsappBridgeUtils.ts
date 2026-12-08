@@ -160,7 +160,7 @@ export async function sendInvoiceFileViaBridge({
         success: false,
         error: status.hasQr
           ? 'WhatsApp is not linked on your laptop/server yet. Please scan the QR code first.'
-          : `WhatsApp bridge is not reachable at ${bridgeUrl}. Ensure start_whatsapp_bridge.bat is running on your server PC.`,
+          : `WhatsApp bridge is starting or not reachable at ${bridgeUrl}. Please wait a few seconds or open WhatsApp QR to connect.`,
       };
     }
 
@@ -301,7 +301,7 @@ export async function sendWhatsAppTextMessageViaBridge({
         success: false,
         error: status.hasQr
           ? 'WhatsApp is not linked on your laptop/server yet. Please scan the QR code first.'
-          : `WhatsApp bridge is not reachable at ${bridgeUrl}. Ensure start_whatsapp_bridge.bat is running on your server PC.`,
+          : `WhatsApp bridge is starting or not reachable at ${bridgeUrl}. Please wait a few seconds or open WhatsApp QR to connect.`,
       };
     }
 

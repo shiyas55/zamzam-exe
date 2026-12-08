@@ -16,6 +16,7 @@ function run(cmd, args, env = {}) {
 const npmCli = process.env.npm_execpath;
 run(process.execPath, [npmCli, 'ci', '--no-audit', '--no-fund']);
 run(process.execPath, [npmCli, 'ci', '--prefix', 'frontend', '--no-audit', '--no-fund']);
+run(process.execPath, [npmCli, 'ci', '--prefix', 'whatsapp-bridge', '--omit=dev', '--no-audit', '--no-fund'], { PUPPETEER_SKIP_DOWNLOAD: 'true' });
 run(process.execPath, [npmCli, '--prefix', 'frontend', 'run', 'build']);
 run('py', ['-3.12', '-m', 'venv', 'build/python']);
 const python = path.join(root, 'build/python/Scripts/python.exe');

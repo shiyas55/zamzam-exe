@@ -15,3 +15,5 @@ backend/test_media/
 backend/media/
 .local-workspace/
 *.tsbuildinfo
+whatsapp-bridge/.wwebjs_auth/
+whatsapp-bridge/.wwebjs_cache/
