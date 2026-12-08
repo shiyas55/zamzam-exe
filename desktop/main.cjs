@@ -155,7 +155,7 @@ function startBackend() {
 
 if (single) app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
-  startWhatsAppBridge();
+  try { startWhatsAppBridge(); } catch (err) { console.error('WhatsApp bridge start failed:', err); }
   const origin = await startBackend();
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [`${origin}/*`] }, (details, callback) => {
