@@ -13,6 +13,7 @@ import {
   Search, Bell, FileSpreadsheet,
 } from 'lucide-react';
 import { NotepadSheetModal } from '../components/NotepadSheetModal';
+import { DesktopWindowControls } from '../components/DesktopWindowControls';
 
 export const OwnerLayout: React.FC = () => {
   const { user, logout } = useAuth();
@@ -401,6 +402,8 @@ export const OwnerLayout: React.FC = () => {
                 OWNER
               </span>
             </div>
+
+            <DesktopWindowControls />
           </div>
         </header>
 

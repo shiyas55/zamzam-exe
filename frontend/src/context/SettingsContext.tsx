@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useLayoutEffect, useState, useCallback } from 'react';
 import { settingsService, SystemSettings } from '../services/settingsService';
 
 interface SettingsContextType {
@@ -57,17 +57,34 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [loading, setLoading] = useState(!settings);
   const [error, setError] = useState<string | null>(null);
 
-  // App Zoom & Scale State (persisted to localStorage)
+  // App Zoom & Scale State (persisted to Electron ui-preferences.json + localStorage, default 70%)
   const [zoomLevel, setZoomLevelState] = useState<number>(() => {
     try {
+      const electronZoom = window.electron?.getZoomLevel?.();
+      if (typeof electronZoom === 'number' && !isNaN(electronZoom) && electronZoom >= 50 && electronZoom <= 200) {
+        return electronZoom;
+      }
       const saved = localStorage.getItem('zamzam_app_zoom');
       if (saved) {
         const parsed = parseInt(saved, 10);
         if (!isNaN(parsed) && parsed >= 50 && parsed <= 200) return parsed;
       }
     } catch {}
-    return 100;
+    return 70;
   });
+
+  const applyZoomStyles = useCallback((clamped: number) => {
+    if (window.electron?.isElectron && typeof window.electron?.setZoomLevel === 'function') {
+      window.electron.setZoomLevel(clamped);
+      (document.documentElement.style as any).zoom = '';
+      document.documentElement.style.setProperty('--app-zoom', '100%');
+      document.documentElement.style.setProperty('--app-zoom-factor', '1');
+      return;
+    }
+    (document.documentElement.style as any).zoom = `${clamped}%`;
+    document.documentElement.style.setProperty('--app-zoom', `${clamped}%`);
+    document.documentElement.style.setProperty('--app-zoom-factor', String(clamped / 100));
+  }, []);
 
   const setZoomLevel = useCallback((zoom: number) => {
     const clamped = Math.min(Math.max(Math.round(zoom), 50), 200);
@@ -75,17 +92,13 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     try {
       localStorage.setItem('zamzam_app_zoom', String(clamped));
     } catch {}
-    (document.documentElement.style as any).zoom = `${clamped}%`;
-    document.documentElement.style.setProperty('--app-zoom', `${clamped}%`);
-    document.documentElement.style.setProperty('--app-zoom-factor', String(clamped / 100));
-  }, []);
+    applyZoomStyles(clamped);
+  }, [applyZoomStyles]);
 
   // Apply zoom to document on load and state change
-  useEffect(() => {
-    (document.documentElement.style as any).zoom = `${zoomLevel}%`;
-    document.documentElement.style.setProperty('--app-zoom', `${zoomLevel}%`);
-    document.documentElement.style.setProperty('--app-zoom-factor', String(zoomLevel / 100));
-  }, [zoomLevel]);
+  useLayoutEffect(() => {
+    applyZoomStyles(zoomLevel);
+  }, [zoomLevel, applyZoomStyles]);
 
   const refreshSettings = useCallback(async () => {
     try {

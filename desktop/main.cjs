@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, dialog, session, shell, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, session, shell, nativeImage } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -12,8 +12,43 @@ let window, tray, backend, quitting = false, stopped = false;
 const token = crypto.randomBytes(48).toString('hex');
 const root = path.resolve(__dirname, '..');
 const dataDir = process.env.ZAMZAM_DATA_DIR || path.join(app.getPath('userData'), 'workspace');
+const prefsPath = path.join(dataDir, 'ui-preferences.json');
 
-function showWindow() { window?.show(); window?.focus(); }
+function clampZoom(value) {
+  const num = Math.round(Number(value));
+  if (!Number.isFinite(num)) return 70;
+  return Math.min(200, Math.max(50, num));
+}
+
+function readUiPrefs() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(prefsPath, 'utf8'));
+    return {
+      zoomLevel: clampZoom(raw.zoomLevel ?? 70),
+      fullscreen: raw.fullscreen !== false,
+    };
+  } catch {
+    return { zoomLevel: 70, fullscreen: true };
+  }
+}
+
+function writeUiPrefs(patch) {
+  const next = { ...readUiPrefs(), ...patch };
+  next.zoomLevel = clampZoom(next.zoomLevel);
+  next.fullscreen = next.fullscreen !== false;
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(prefsPath, JSON.stringify(next, null, 2), { mode: 0o600 });
+  return next;
+}
+
+function showWindow() {
+  if (!window) return;
+  const prefs = readUiPrefs();
+  if (prefs.fullscreen && !window.isFullScreen()) window.setFullScreen(true);
+  else if (!prefs.fullscreen && !window.isMaximized()) window.maximize();
+  window.show();
+  window.focus();
+}
 app.on('second-instance', showWindow);
 app.on('activate', showWindow);
 
@@ -61,9 +96,57 @@ if (single) app.whenReady().then(async () => {
     details.requestHeaders['X-Zamzam-Desktop'] = token;
     callback({ requestHeaders: details.requestHeaders });
   });
+  const prefs = readUiPrefs();
+  ipcMain.on('zamzam:get-zoom-sync', event => { event.returnValue = readUiPrefs().zoomLevel; });
+  ipcMain.on('zamzam:set-zoom-sync', (event, zoom) => {
+    const updated = writeUiPrefs({ zoomLevel: zoom });
+    if (window && !window.isDestroyed()) window.webContents.setZoomFactor(updated.zoomLevel / 100);
+    event.returnValue = updated.zoomLevel;
+  });
+  ipcMain.on('zamzam:is-fullscreen-sync', event => {
+    event.returnValue = Boolean(window && !window.isDestroyed() && window.isFullScreen());
+  });
+  ipcMain.on('zamzam:toggle-fullscreen-sync', event => {
+    if (!window || window.isDestroyed()) { event.returnValue = false; return; }
+    const nextFull = !window.isFullScreen();
+    window.setFullScreen(nextFull);
+    if (!nextFull) window.maximize();
+    writeUiPrefs({ fullscreen: nextFull });
+    event.returnValue = nextFull;
+  });
+  ipcMain.on('zamzam:set-fullscreen-sync', (event, value) => {
+    const nextFull = Boolean(value);
+    if (window && !window.isDestroyed()) {
+      window.setFullScreen(nextFull);
+      if (!nextFull) window.maximize();
+    }
+    writeUiPrefs({ fullscreen: nextFull });
+    event.returnValue = nextFull;
+  });
+  ipcMain.on('zamzam:minimize-window', () => {
+    if (window && !window.isDestroyed()) window.minimize();
+  });
+  ipcMain.on('zamzam:hide-window', () => {
+    if (window && !window.isDestroyed()) window.hide();
+  });
+  ipcMain.on('zamzam:quit-app', () => { app.quit(); });
+
   window = new BrowserWindow({ title: 'Zamzam Foods', width: 1440, height: 920, minWidth: 960, minHeight: 680,
+    fullscreen: prefs.fullscreen, autoHideMenuBar: true,
     icon: path.join(root, 'icon.ico'), backgroundColor: '#f1f5f3', show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  window.webContents.on('did-finish-load', () => {
+    window.webContents.setZoomFactor(readUiPrefs().zoomLevel / 100);
+  });
+  window.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11') {
+      event.preventDefault();
+      const nextFull = !window.isFullScreen();
+      window.setFullScreen(nextFull);
+      if (!nextFull) window.maximize();
+      writeUiPrefs({ fullscreen: nextFull });
+    }
+  });
   window.webContents.on('will-navigate', (event, url) => {
     if (!url.startsWith(`${origin}/`) && !url.startsWith(`blob:${origin}/`)) event.preventDefault();
   });
@@ -93,6 +176,9 @@ if (single) app.whenReady().then(async () => {
   ]));
   tray.on('double-click', showWindow);
   await window.loadURL(origin);
+  window.webContents.setZoomFactor(readUiPrefs().zoomLevel / 100);
+  if (prefs.fullscreen) window.setFullScreen(true);
+  else window.maximize();
   window.show();
 }).catch(error => { console.error(error); dialog.showErrorBox('Cannot open Zamzam Foods', error.message); app.quit(); });
 

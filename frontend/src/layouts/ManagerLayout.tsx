@@ -10,6 +10,7 @@ import {
   BarChart3, ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen, Menu, X, MessageCircle, Settings,
   FolderArchive, UserCheck, Zap, Search, Bell, ArrowLeftRight,
 } from 'lucide-react';
+import { DesktopWindowControls } from '../components/DesktopWindowControls';
 
 export const ManagerLayout: React.FC = () => {
   const { user, logout } = useAuth();
@@ -400,6 +401,8 @@ export const ManagerLayout: React.FC = () => {
                 {user?.role || 'MANAGER'}
               </span>
             </div>
+
+            <DesktopWindowControls />
           </div>
         </header>
 

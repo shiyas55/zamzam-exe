@@ -106,6 +106,10 @@ export const SettingsPage: React.FC = () => {
   };
 
   const handleToggleFullscreen = async () => {
+    if (window.electron?.toggleFullscreen) {
+      window.electron.toggleFullscreen();
+      return;
+    }
     try {
       const { getCurrentWindow } = await import('@tauri-apps/api/window');
       const win = getCurrentWindow();
@@ -2115,7 +2119,7 @@ export const SettingsPage: React.FC = () => {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setZoomLevel(100)}
+                    onClick={() => setZoomLevel(70)}
                     style={{
                       background: 'none',
                       border: '1px solid var(--border)',
@@ -2126,9 +2130,9 @@ export const SettingsPage: React.FC = () => {
                       color: 'var(--text-muted)',
                       cursor: 'pointer',
                     }}
-                    title="Reset zoom to default 100%"
+                    title="Reset zoom to default 70%"
                   >
-                    Reset (100%)
+                    Reset (70%)
                   </button>
                 </div>
               </div>
@@ -2284,11 +2288,12 @@ export const SettingsPage: React.FC = () => {
                   </span>
                   <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                     {[
-                      { label: '75% Compact', val: 75, desc: 'Maximum screen space (fit 25+ order rows)' },
+                      { label: '70% Default (Full Fit)', val: 70, desc: 'Default full-screen density (fit maximum rows)' },
+                      { label: '75% Compact', val: 75, desc: 'Compact view (fit 25+ order rows)' },
                       { label: '80% Small Laptop', val: 80, desc: 'Ideal for 13" MacBook / small laptops' },
                       { label: '85% Balanced', val: 85, desc: 'Recommended for 1440x900 resolution' },
                       { label: '90% Clean Density', val: 90, desc: 'Sharp text with high data density' },
-                      { label: '100% Standard (1:1)', val: 100, desc: 'Default system scale' },
+                      { label: '100% Standard (1:1)', val: 100, desc: 'Standard 1:1 scale' },
                       { label: '110% Comfortable', val: 110, desc: 'Easier reading on high-res monitors' },
                       { label: '120% Large Display', val: 120, desc: 'Large font and button sizes' },
                     ].map((preset) => {
