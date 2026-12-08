@@ -1,0 +1,15 @@
+Django==5.2.20
+djangorestframework==3.17.2
+djangorestframework-simplejwt==5.5.1
+django-cors-headers==4.9.0
+python-dotenv==1.2.4
+drf-spectacular==0.30.0
+psycopg2-binary==2.9.13
+dj-database-url==3.1.2
+cloudinary==1.47.0
+django-cloudinary-storage==0.3.0
+waitress==3.0.2
+cryptography==51.0.1
+Pillow==13.0.0
+filelock==3.24.3
+tzdata==2026.2

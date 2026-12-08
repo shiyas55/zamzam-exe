@@ -22,7 +22,17 @@ The requested filename is retained. The installed product and shortcuts are bran
 
 Alternatively, place this project in a GitHub repository and manually run `.github/workflows/windows-installer.yml`. The workflow uploads the EXE as a build artifact; it does not publish a release. No remote repository or workflow run has been created by this task.
 
-**Release status:** the Windows installer must still be built and tested on a clean Windows machine. A macOS build cannot verify the NSIS installer or Windows runtime. Code signing is not configured. Do not treat the source project as a verified Windows release.
+**Release status:** `release/TextileERP-Standard-Setup.exe` has now been built on this Mac from official prebuilt Windows x64 runtimes. It is an **unsigned installer candidate**. The archive and bundled files are checked, but installation, printing and actual execution still require a clean Windows machine. This is not a verified Windows production release.
+
+The supplied EXE uses embedded Python **3.14.10**, Windows wheels for the pinned backend dependencies, PostgreSQL 17.12 and Electron 45.6.1. Python and PostgreSQL downloads are checked against their published SHA-256 values; Electron downloads use its published checksum verification. Build input hashes are recorded in `build/windows-inputs.json`. The native Windows `npm run dist` path above remains available and uses Python 3.12 plus PyInstaller.
+
+To reproduce the cross build on a Mac with Node.js 24 and Python 3.14 available:
+
+```sh
+npm run dist:cross
+```
+
+This runs the backend tests on the build host, downloads Windows binaries and dependency wheels, then creates the NSIS EXE without running Windows programs. The Microsoft runtime is downloaded over HTTPS from Microsoft; its publisher signature is checked automatically by the native Windows build path, while the cross build records its SHA-256. Cross building does not run the installer or Windows dependencies.
 
 ## First use
 
@@ -83,5 +93,5 @@ The backend suite includes billing/ledger integrity, permissions, setup, hourly 
 
 Validated on this Mac: **166 backend tests passed**; **32 focused regression tests passed** after final setup/security edits; TypeScript/Vite build passed; source and frozen Python runtime smoke tests passed against local PostgreSQL; Electron onboarding, login, PIN, backup screen and JSON download passed with no uncaught renderer errors. The frozen executable tested here is a macOS validation artifact under `build/`, not the Windows installer. Review images: [workspace setup](review/workspace-setup.png) and [database backup](review/database-backup.png).
 
-Before distributing the EXE, test clean installation, upgrade preserving data, uninstall/reinstall, tray behavior, sleep/resume, real Cloudinary upload/recovery, and printing with the intended Windows printer. Bundled downloads are from [EDB](https://www.enterprisedb.com/download-postgresql-binaries) (pinned SHA-256) and [Microsoft](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) (publisher signature verified).
+Before distributing the EXE, test clean installation, upgrade preserving data, uninstall/reinstall, tray behavior, sleep/resume, real Cloudinary upload/recovery, and printing with the intended Windows printer. Bundled downloads are from [EDB](https://www.enterprisedb.com/download-postgresql-binaries) (pinned SHA-256) and [Microsoft](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) (publisher signature verified by the native Windows build).
 # zamzam-exe

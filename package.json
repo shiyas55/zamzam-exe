@@ -1,0 +1,75 @@
+{
+  "name": "zamzam-foods-desktop",
+  "productName": "Zamzam Foods",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Zamzam Foods with local PostgreSQL and hourly Cloudinary JSON backup",
+  "author": "Zamzam Foods",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "start": "node scripts/start.cjs",
+    "build": "npm --prefix frontend run build",
+    "test": "node scripts/test.cjs",
+    "dist": "node scripts/dist.cjs",
+    "dist:cross": "node scripts/dist-cross.cjs",
+    "check": "node --check desktop/main.cjs && node --check scripts/dist.cjs && npm run build"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.zamzamfoods.desktop",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "desktop/**",
+      "package.json",
+      "icon.ico"
+    ],
+    "extraResources": [
+      {
+        "from": "build/runtime/zamzam-backend",
+        "to": "backend"
+      },
+      {
+        "from": "build/postgresql/pgsql",
+        "to": "postgresql",
+        "filter": [
+          "bin/**",
+          "lib/**",
+          "share/**",
+          "doc/postgresql/COPYRIGHT"
+        ]
+      },
+      {
+        "from": "frontend/dist",
+        "to": "frontend"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "artifactName": "TextileERP-Standard-Setup.exe",
+      "oneClick": false,
+      "perMachine": true,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "Zamzam Foods",
+      "include": "desktop/installer.nsh"
+    }
+  }
+}

@@ -1,0 +1,17 @@
+node_modules/
+.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.DS_Store
+**/dist/
+build/
+release/
+**/.env
+!**/.env.example
+**/*.sqlite3*
+**/*.log
+backend/test_workspace/
+backend/test_media/
+backend/media/
+.local-workspace/
+*.tsbuildinfo

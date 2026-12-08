@@ -1,0 +1,24 @@
+name: Windows desktop installer
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build, test, and package Windows x64
+        run: npm run dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Zamzam-Foods-Windows-Installer
+          path: release/zamzam-Setup.exe
+          if-no-files-found: error

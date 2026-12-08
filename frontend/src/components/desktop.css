@@ -1,0 +1,13 @@
+.zz-welcome{min-height:100vh;display:grid;place-items:center;background:#f1f5f3;padding:32px;color:#16342b}
+.zz-panel{background:var(--surface,#fff);border:1px solid var(--border,#dce6e1);border-radius:16px;padding:28px;margin-bottom:20px;color:var(--text,#16342b)}
+.zz-setup{width:min(100%,480px);box-shadow:0 20px 70px #143c2510}
+.zz-panel h1{font-size:28px;line-height:1.2;margin:14px 0}.zz-panel h2{font-size:20px;margin:0 0 8px}.zz-panel p{line-height:1.65}
+.zz-eyebrow{font-size:11px;font-weight:800;letter-spacing:2px;color:#16805b}
+.zz-form{display:grid;gap:16px;margin-top:22px}.zz-form label{display:grid;gap:7px;font-size:13px;font-weight:600}
+.zz-form input{border:1px solid #cbd5d0;border-radius:8px;padding:11px 12px;background:var(--bg,#fff);color:inherit;width:100%;font:inherit;box-sizing:border-box}
+.zz-form input:focus{outline:2px solid #16986c;outline-offset:2px}.zz-form small,.zz-panel small{font-weight:400;color:var(--text-muted,#65766e);line-height:1.6}
+.zz-panel button{border:0;border-radius:8px;background:#176848;color:#fff;padding:11px 16px;font-weight:650;cursor:pointer}.zz-panel button:disabled{opacity:.5;cursor:wait}
+.zz-panel .zz-secondary{background:#e9f0ec;color:#25583f}.zz-panel .zz-danger{background:#a52a34}.zz-error{color:#a2202b;background:#fff0f1;border-radius:8px;padding:12px}.zz-success{color:#12643e;background:#e8f7ee;border-radius:8px;padding:12px}
+.zz-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.zz-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px;margin:22px 0}
+.zz-stat{background:var(--bg,#f5f8f6);padding:16px;border-radius:10px}.zz-stat strong{display:block;margin-top:6px;font-size:15px}.zz-form .zz-toggle{display:flex;align-items:center;gap:10px}.zz-toggle input{width:18px;height:18px}
+.zz-history{overflow:auto}.zz-history table{border-collapse:collapse;width:100%;font-size:13px}.zz-history th,.zz-history td{text-align:left;padding:12px;border-bottom:1px solid var(--border,#e1e8e4);vertical-align:top}.zz-history th{font-size:11px;color:var(--text-muted,#65766e)}
