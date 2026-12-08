@@ -69,12 +69,23 @@ def run(args, root):
     suffix = ".exe" if os.name == "nt" else ""
     env = {**os.environ, "PGPASSWORD": config["db_password"], "PGCONNECT_TIMEOUT": "10"}
     # Keep provider credentials out of command lines and logs.
-    def pg(name, *arguments, check=True):
+    def pg(name, *arguments, check=True, capture=True):
+        # Do not attach stdout/stderr pipes when spawning the background PostgreSQL daemon:
+        # on Windows postgres.exe inherits pipe handles and causes subprocess.run to hang.
+        io_kwargs = (
+            {"capture_output": True, "text": True}
+            if capture
+            else {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        )
         result = subprocess.run([str(pg_bin / (name + suffix)), *map(str, arguments)],
-                                capture_output=True, text=True, env=env, timeout=120,
-                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+                                env=env, timeout=120,
+                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                                **io_kwargs)
         if check and result.returncode:
-            print(result.stderr, file=sys.stderr, flush=True)
+            if capture and result.stderr:
+                print(result.stderr, file=sys.stderr, flush=True)
+            elif not capture and (root / "postgres.log").exists():
+                print((root / "postgres.log").read_text(errors="replace")[-4000:], file=sys.stderr, flush=True)
             raise RuntimeError(f"PostgreSQL {name} failed. See the desktop log.")
         return result
     cluster = root / "database"
@@ -106,7 +117,7 @@ def run(args, root):
         options = f"-h 127.0.0.1 -p {port} -c max_connections=30"
         if os.name != "nt":
             options += " -c unix_socket_directories=''"
-        pg("pg_ctl", "-D", cluster, "-l", root / "postgres.log", "-o", options, "-w", "start")
+        pg("pg_ctl", "-D", cluster, "-l", root / "postgres.log", "-o", options, "-w", "start", capture=False)
         started = True
         import psycopg2
         connection = psycopg2.connect(host="127.0.0.1", port=port, user="zamzam", password=config["db_password"], dbname="postgres")
