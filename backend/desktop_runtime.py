@@ -19,6 +19,19 @@ def available_port():
         return sock.getsockname()[1]
 
 
+def _ensure_windows_acl(path: Path, recursive: bool = False):
+    if os.name != "nt":
+        return
+    flags = subprocess.CREATE_NO_WINDOW
+    who = subprocess.run(["whoami"], capture_output=True, text=True, creationflags=flags)
+    user = who.stdout.strip()
+    if who.returncode == 0 and user:
+        cmd = ["icacls", str(path), "/grant", f"{user}:(OI)(CI)F", "/Q"]
+        if recursive:
+            cmd.insert(-1, "/T")
+        subprocess.run(cmd, capture_output=True, text=True, check=False, creationflags=flags)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True)
@@ -28,6 +41,7 @@ def main():
     args = parser.parse_args()
     root = Path(args.data_dir).resolve()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    _ensure_windows_acl(root, recursive=not (root / "database" / "PG_VERSION").exists())
     from filelock import FileLock
     with FileLock(str(root / "workspace.lock"), timeout=0):
         run(args, root)
