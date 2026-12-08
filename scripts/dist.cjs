@@ -25,5 +25,5 @@ run(python, ['scripts/prepare_windows.py']);
 run(python, ['-m', 'PyInstaller', '--noconfirm', '--clean', '--distpath', 'build/runtime', '--workpath', 'build/pyinstaller', 'desktop/backend.spec'], { DJANGO_SETTINGS_MODULE: 'config.settings.test' });
 run(python, ['scripts/smoke_runtime.py', '--packaged']);
 run(process.execPath, [path.join(root, 'node_modules/electron-builder/cli.js'), '--win', 'nsis', '--x64', '--publish', 'never']);
-if (!fs.existsSync(path.join(root, 'release/TextileERP-Standard-Setup.exe'))) throw new Error('Installer artifact is missing.');
-console.log('Created release/TextileERP-Standard-Setup.exe. Verify installation and printing on a clean Windows PC before distribution.');
+if (!fs.existsSync(path.join(root, 'release/zamzam-Setup.exe'))) throw new Error('Installer artifact is missing.');
+console.log('Created release/zamzam-Setup.exe. Verify installation and printing on a clean Windows PC before distribution.');

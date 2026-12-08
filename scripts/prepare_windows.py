@@ -1,5 +1,6 @@
 """Download and verify redistributables only at build time, never on customer PCs."""
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -37,8 +38,12 @@ def main():
     download("https://aka.ms/vc14/vc_redist.x64.exe", runtime)
     # Microsoft updates this URL. Verify its Authenticode publisher rather than
     # silently trusting a moving binary or pinning an obsolete runtime.
-    subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                    "-File", str(ROOT / "desktop/verify_runtime.ps1"), "-RuntimePath", str(runtime)], check=True)
+    clean_env = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
+    powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    ps_exe = str(powershell) if powershell.exists() else "powershell"
+    subprocess.run([ps_exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                    "-File", str(ROOT / "desktop/verify_runtime.ps1"), "-RuntimePath", str(runtime)],
+                   env=clean_env, check=True)
     print("Verified PostgreSQL archive and Microsoft Visual C++ publisher.")
 
 

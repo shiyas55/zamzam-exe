@@ -62,7 +62,7 @@
       "icon": "icon.ico"
     },
     "nsis": {
-      "artifactName": "TextileERP-Standard-Setup.exe",
+      "artifactName": "zamzam-Setup.exe",
       "oneClick": false,
       "perMachine": true,
       "allowToChangeInstallationDirectory": true,

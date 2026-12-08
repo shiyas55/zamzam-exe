@@ -15,14 +15,14 @@ npm run dist
 The build installs locked dependencies, compiles React, runs backend tests, verifies and downloads PostgreSQL and the Microsoft runtime, freezes Python with its dependencies, exercises the frozen backend against a fresh database, then builds:
 
 ```text
-release/TextileERP-Standard-Setup.exe
+release/zamzam-Setup.exe
 ```
 
 The requested filename is retained. The installed product and shortcuts are branded **Zamzam Foods**. The customer does not need Node.js, Python, PostgreSQL, or an internet connection to install and use local billing. The build machine needs internet access. Setup requests administrator privileges for the bundled Visual C++ runtime.
 
 Alternatively, place this project in a GitHub repository and manually run `.github/workflows/windows-installer.yml`. The workflow uploads the EXE as a build artifact; it does not publish a release. No remote repository or workflow run has been created by this task.
 
-**Release status:** `release/TextileERP-Standard-Setup.exe` has now been built on this Mac from official prebuilt Windows x64 runtimes. It is an **unsigned installer candidate**. The archive and bundled files are checked, but installation, printing and actual execution still require a clean Windows machine. This is not a verified Windows production release.
+**Release status:** `release/zamzam-Setup.exe` has now been built on this Mac from official prebuilt Windows x64 runtimes. It is an **unsigned installer candidate**. The archive and bundled files are checked, but installation, printing and actual execution still require a clean Windows machine. This is not a verified Windows production release.
 
 The supplied EXE uses embedded Python **3.14.10**, Windows wheels for the pinned backend dependencies, PostgreSQL 17.12 and Electron 45.6.1. Python and PostgreSQL downloads are checked against their published SHA-256 values; Electron downloads use its published checksum verification. Build input hashes are recorded in `build/windows-inputs.json`. The native Windows `npm run dist` path above remains available and uses Python 3.12 plus PyInstaller.
 
