@@ -237,6 +237,8 @@ export interface Order {
   previous_balance?: string;
   balance_after?: string;
   paid_amount?: string;
+  paid_cash?: string;
+  paid_gpay?: string;
 }
 
 export type DeliveryStatus = 'ASSIGNED' | 'IN_TRANSIT' | 'DELIVERED' | 'NOT_DELIVERED' | 'FAILED' | 'RETURNED';

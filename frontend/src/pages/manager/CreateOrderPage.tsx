@@ -1987,11 +1987,19 @@ export const CreateOrderPage: React.FC = () => {
   const handlePrintRowOrder = async (row: OrderRow) => {
     try {
       const cust = customers.find((c) => c.id === row.customerId) || null;
+      const fin = getRowFinancials(row);
       if (row.orderId) {
         const fullOrder = await orderService.getOrder(row.orderId);
-        setInvoiceModalOrder({ order: fullOrder, customer: cust || fullOrder.customer_details });
+        const mergedOrder: Order = {
+          ...fullOrder,
+          previous_balance: fullOrder.previous_balance ?? fin.prevDue.toFixed(2),
+          paid_cash: Number(fullOrder.paid_cash || 0) > 0 ? fullOrder.paid_cash : fin.cash.toFixed(2),
+          paid_gpay: Number(fullOrder.paid_gpay || 0) > 0 ? fullOrder.paid_gpay : fin.gpay.toFixed(2),
+          paid_amount: Number(fullOrder.paid_amount || 0) > 0 ? fullOrder.paid_amount : fin.rowPaid.toFixed(2),
+        };
+        setInvoiceModalOrder({ order: mergedOrder, customer: cust || fullOrder.customer_details });
       } else {
-        // If order hasn't been submitted yet today, open bill statement with customer's balance & info
+        // If order hasn't been submitted yet today, open bill statement with row items, cash/gpay & balance
         const mockOrder: any = {
           id: 'temp-' + (row.customerId || 'shop'),
           order_number: row.orderNumber || 'BILL-' + (cust?.phone?.slice(-4) || 'DUE'),
@@ -1999,8 +2007,12 @@ export const CreateOrderPage: React.FC = () => {
           customer: row.customerId,
           customer_details: cust,
           items: [],
-          total_amount: '0.00',
-          paid_amount: '0.00',
+          total_amount: fin.netBill.toFixed(2),
+          shop_expense: fin.discount.toFixed(2),
+          previous_balance: fin.prevDue.toFixed(2),
+          paid_cash: fin.cash.toFixed(2),
+          paid_gpay: fin.gpay.toFixed(2),
+          paid_amount: fin.rowPaid.toFixed(2),
           status: 'DELIVERED',
         };
         setInvoiceModalOrder({ order: mockOrder, customer: cust });
@@ -2310,7 +2322,7 @@ export const CreateOrderPage: React.FC = () => {
     return rows
       .filter((row) => {
         const fin = getRowFinancials(row);
-        return (fin.hasOrder || fin.rowTotal > 0 || Boolean(row.orderId)) && Boolean(row.customerId);
+        return (fin.isValid || fin.hasOrder || fin.rowTotal > 0 || Boolean(row.orderId)) && Boolean(row.customerId);
       })
       .map((row) => {
         const fin = getRowFinancials(row);
@@ -2380,10 +2392,16 @@ export const CreateOrderPage: React.FC = () => {
           customerAddress: cust?.address || '',
           customerRoute: row.customerRoute || cust?.route_details?.name || '',
           driverName: row.driverName || '',
-          itemsSummary: itemsParts.length > 0 ? itemsParts.join(', ') : 'Daily Wholesale Dispatch',
+          itemsSummary: itemsParts.length > 0 ? itemsParts.join(', ') : (fin.rowPaid > 0 ? 'Payment / Collection Receipt' : 'Daily Wholesale Dispatch'),
           lines,
-          totalAmount: fin.rowTotal,
+          subtotalAmount: fin.rowTotal,
+          discountAmount: fin.discount,
+          totalAmount: fin.netBill,
           prevDue: fin.prevDue,
+          cashPaid: fin.cash,
+          gpayPaid: fin.gpay,
+          paidAmount: fin.rowPaid,
+          netDue: fin.rowBalance,
           orderDate: orderDate,
           status: 'PENDING',
         };

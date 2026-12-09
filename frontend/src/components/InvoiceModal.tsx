@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Order, Customer } from '../types';
-import { openWhatsApp, generateInvoiceMessage } from '../utils/whatsappUtils';
-import { sendInvoiceFileViaBridge, getWhatsAppBridgeQrUrl } from '../utils/whatsappBridgeUtils';
+import { generateInvoiceMessage, generateInvoiceCaption, computeBillSummary } from '../utils/whatsappUtils';
+import { sendInvoiceFileViaBridge, sendWhatsAppTextMessageViaBridge, getWhatsAppBridgeQrUrl } from '../utils/whatsappBridgeUtils';
 import { useSettings } from '../context/SettingsContext';
 import { Printer, MessageCircle, X, Check, Receipt, FileText, QrCode, Send, Loader2, Image as ImageIcon } from 'lucide-react';
 
@@ -18,20 +18,34 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
   const { isWhatsAppEnabled, gstNumber, businessPhone, businessName, settings } = useSettings();
 
   const cust = customer || order.customer_details;
-  const subtotal = Number(order.total_amount || 0);
-  const gstAmount = applyGst ? subtotal * 0.05 : 0;
-  const finalTotal = subtotal + gstAmount;
+  const discountAmt = Math.max(0, Number(order.shop_expense || 0));
+  const rawItemsTotal = order.items && order.items.length > 0
+    ? order.items.reduce((sum, it) => sum + Number(it.subtotal || 0), 0)
+    : Number(order.total_amount || 0) + discountAmt;
+  const netBillTotal = Number(order.total_amount || Math.max(0, rawItemsTotal - discountAmt));
+  const gstAmount = applyGst ? netBillTotal * 0.05 : 0;
+  const finalTotal = netBillTotal + gstAmount;
 
   // Exact previous due prior to this order
   const prevCredit =
     order.previous_balance !== undefined && order.previous_balance !== null
       ? Math.max(0, Number(order.previous_balance))
       : cust?.current_balance
-      ? Math.max(0, Number(cust.current_balance) - subtotal)
+      ? Math.max(0, Number(cust.current_balance) - netBillTotal)
       : 0;
 
-  const paidAmount = Number(order.paid_amount || (order as any).paid_amount || 0);
-  const totalAccountDue = Math.max(0, prevCredit + finalTotal - paidAmount);
+  const paidCash = Math.max(0, Number(order.paid_cash || 0));
+  const paidGpay = Math.max(0, Number(order.paid_gpay || 0));
+  const summary = computeBillSummary({
+    billTotal: finalTotal,
+    discount: discountAmt,
+    gst: gstAmount,
+    prevDue: prevCredit,
+    cashPaid: paidCash,
+    gpayPaid: paidGpay,
+    paidAmount: order.paid_amount || 0,
+  });
+  const totalAccountDue = summary.netAccountDue;
 
   const storeName = businessName || settings?.business_name || 'Zamzam Foods Wholesale';
   const storePhone = businessPhone || settings?.phone_number || '+91 98470 12345';
@@ -126,39 +140,78 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
     }, 200);
   };
 
-  const handleWhatsAppShare = () => {
+  const [isSendingWhatsAppFile, setIsSendingWhatsAppFile] = useState(false);
+  const [whatsAppFileStatus, setWhatsAppFileStatus] = useState<string | null>(null);
+
+  const handleBridgeError = (msg: string) => {
+    if (/not linked|not reachable|not connected/i.test(msg)) {
+      const openQr = window.confirm(
+        `${msg}\n\nWould you like to open the WhatsApp QR Code page on your laptop now to connect?`
+      );
+      if (openQr) {
+        window.open(getWhatsAppBridgeQrUrl(), '_blank');
+      }
+    } else {
+      alert(msg);
+    }
+  };
+
+  const getStoreOverride = () => ({
+    businessName: storeName,
+    businessPhone: storePhone,
+    gstNumber: storeGst,
+    address: storeAddress,
+    upiId: storeUpi,
+    email: storeEmail,
+  });
+
+  const handleWhatsAppShare = async () => {
     const custName = customer?.name || order.customer_details?.name || 'Valued Customer';
     const custPhone = customer?.phone || order.customer_details?.phone;
-    const items = order.items.map((it) => ({
+    if (!custPhone) {
+      alert('This customer does not have a phone number entered.');
+      return;
+    }
+    const items = (order.items || []).map((it) => ({
       name: it.product_details?.name || 'Product',
       quantity: it.quantity,
       unitPrice: it.unit_price,
       subtotal: it.subtotal,
     }));
 
-    const msg = generateInvoiceMessage({
+    const message = generateInvoiceMessage({
       customerName: custName,
       orderNumber: order.order_number,
       date: order.order_date,
       items,
-      totalAmount: finalTotal.toFixed(2),
+      totalAmount: summary.billTotal.toFixed(2),
+      discountAmount: summary.discount > 0 ? summary.discount.toFixed(2) : undefined,
       gstAmount: applyGst ? gstAmount.toFixed(2) : undefined,
-      outstandingBalance: prevCredit > 0 ? prevCredit.toFixed(2) : undefined,
-      businessOverride: {
-        businessName: storeName,
-        businessPhone: storePhone,
-        gstNumber: storeGst,
-        address: storeAddress,
-        upiId: storeUpi,
-        email: storeEmail,
-      },
+      paidCash: summary.cashPaid > 0 ? summary.cashPaid.toFixed(2) : undefined,
+      paidGpay: summary.gpayPaid > 0 ? summary.gpayPaid.toFixed(2) : undefined,
+      paidAmount: summary.totalPaid > 0 ? summary.totalPaid.toFixed(2) : undefined,
+      outstandingBalance: summary.prevDue > 0 ? summary.prevDue.toFixed(2) : undefined,
+      businessOverride: getStoreOverride(),
     });
 
-    openWhatsApp(custPhone, msg);
+    setIsSendingWhatsAppFile(true);
+    setWhatsAppFileStatus('Sending Text Bill...');
+    try {
+      const res = await sendWhatsAppTextMessageViaBridge({ phone: custPhone, message });
+      if (res.success) {
+        setWhatsAppFileStatus('Text Sent');
+        setTimeout(() => setWhatsAppFileStatus(null), 4000);
+      } else {
+        setWhatsAppFileStatus(null);
+        handleBridgeError(res.error || 'Failed to send WhatsApp text bill.');
+      }
+    } catch (err: unknown) {
+      setWhatsAppFileStatus(null);
+      alert('Failed to send WhatsApp text bill: ' + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setIsSendingWhatsAppFile(false);
+    }
   };
-
-  const [isSendingWhatsAppFile, setIsSendingWhatsAppFile] = useState(false);
-  const [whatsAppFileStatus, setWhatsAppFileStatus] = useState<string | null>(null);
 
   const handleWhatsAppSendFile = async (format: 'PDF' | 'IMAGE' = 'PDF') => {
     const custName = customer?.name || order.customer_details?.name || 'Valued Customer';
@@ -173,7 +226,19 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
     setWhatsAppFileStatus(`Sending ${format} Bill...`);
 
     try {
-      const caption = `*${storeName.toUpperCase()}*\nTAX INVOICE / BILL: *#${order.order_number}*\nCustomer: *${custName}*\nTotal: ₹${finalTotal.toFixed(2)}\n\nThank you for choosing ${storeName}!`;
+      const caption = generateInvoiceCaption({
+        customerName: custName,
+        orderNumber: order.order_number,
+        date: order.order_date,
+        totalAmount: summary.billTotal.toFixed(2),
+        discountAmount: summary.discount > 0 ? summary.discount.toFixed(2) : undefined,
+        gstAmount: applyGst ? gstAmount.toFixed(2) : undefined,
+        paidCash: summary.cashPaid > 0 ? summary.cashPaid.toFixed(2) : undefined,
+        paidGpay: summary.gpayPaid > 0 ? summary.gpayPaid.toFixed(2) : undefined,
+        paidAmount: summary.totalPaid > 0 ? summary.totalPaid.toFixed(2) : undefined,
+        outstandingBalance: summary.prevDue > 0 ? summary.prevDue.toFixed(2) : undefined,
+        businessOverride: getStoreOverride(),
+      });
 
       const res = await sendInvoiceFileViaBridge({
         phone: custPhone,
@@ -184,21 +249,11 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
       });
 
       if (res.success) {
-        setWhatsAppFileStatus(`✅ ${format} Sent!`);
+        setWhatsAppFileStatus(`${format} Sent`);
         setTimeout(() => setWhatsAppFileStatus(null), 4000);
       } else {
         setWhatsAppFileStatus(null);
-        const msg = res.error || 'Failed to send WhatsApp bill.';
-        if (/not linked|not reachable|not connected/i.test(msg)) {
-          const openQr = window.confirm(
-            `${msg}\n\nWould you like to open the WhatsApp QR Code page on your laptop now to connect?`
-          );
-          if (openQr) {
-            window.open(getWhatsAppBridgeQrUrl(), '_blank');
-          }
-        } else {
-          alert(msg);
-        }
+        handleBridgeError(res.error || 'Failed to send WhatsApp bill.');
       }
     } catch (err: unknown) {
       setWhatsAppFileStatus(null);
@@ -424,10 +479,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                   type="button"
                   disabled={isSendingWhatsAppFile}
                   onClick={() => handleWhatsAppSendFile('IMAGE')}
-                  title="Send Bill Image directly to customer WhatsApp (Recommended)"
+                  title="Send Bill Image directly to customer WhatsApp (Default)"
                   style={{
                     padding: '0.35rem 0.75rem',
-                    background: '#047857',
+                    background: '#dc2626',
                     color: '#ffffff',
                     border: 'none',
                     borderRadius: '4px',
@@ -438,23 +493,22 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                     alignItems: 'center',
                     gap: '0.35rem',
                     opacity: isSendingWhatsAppFile ? 0.7 : 1,
-                    boxShadow: '0 2px 4px rgba(4, 120, 87, 0.25)',
                   }}
                 >
                   {isSendingWhatsAppFile ? <Loader2 size={13} className="animate-spin" /> : <ImageIcon size={13} />}
-                  <span>Send Bill Image (Default)</span>
+                  <span>Send Image (Default)</span>
                 </button>
 
                 <button
                   type="button"
                   disabled={isSendingWhatsAppFile}
                   onClick={() => handleWhatsAppSendFile('PDF')}
-                  title="Send actual PDF Bill directly to customer WhatsApp"
+                  title="Send PDF Bill directly to customer WhatsApp"
                   style={{
                     padding: '0.35rem 0.65rem',
-                    background: '#16a34a',
-                    color: '#ffffff',
-                    border: 'none',
+                    background: '#ffffff',
+                    color: '#b91c1c',
+                    border: '1px solid #fca5a5',
                     borderRadius: '4px',
                     fontSize: '0.75rem',
                     fontWeight: 700,
@@ -471,24 +525,26 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
 
                 <button
                   type="button"
+                  disabled={isSendingWhatsAppFile}
                   onClick={handleWhatsAppShare}
-                  title="Share text summary via WhatsApp link"
+                  title="Send Text Only bill summary directly via WhatsApp"
                   style={{
-                    padding: '0.35rem 0.55rem',
-                    background: 'transparent',
-                    color: '#15803d',
-                    border: '1px solid #86efac',
+                    padding: '0.35rem 0.65rem',
+                    background: '#ffffff',
+                    color: '#b91c1c',
+                    border: '1px solid #fca5a5',
                     borderRadius: '4px',
                     fontSize: '0.75rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
+                    fontWeight: 700,
+                    cursor: isSendingWhatsAppFile ? 'wait' : 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '0.25rem',
+                    opacity: isSendingWhatsAppFile ? 0.7 : 1,
                   }}
                 >
                   <MessageCircle size={12} />
-                  <span>Text</span>
+                  <span>Text Only</span>
                 </button>
 
                 {whatsAppFileStatus && (
@@ -496,8 +552,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                     style={{
                       fontSize: '0.72rem',
                       fontWeight: 700,
-                      color: '#15803d',
-                      background: '#dcfce7',
+                      color: '#b91c1c',
+                      background: '#fef2f2',
+                      border: '1px solid #fca5a5',
                       padding: '2px 8px',
                       borderRadius: '12px',
                     }}
@@ -632,8 +689,14 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
               <div style={{ padding: '0.5rem 0', borderBottom: '1px dashed #0f172a', fontSize: '11px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span>Subtotal:</span>
-                  <span>₹{subtotal.toFixed(2)}</span>
+                  <span>₹{rawItemsTotal.toFixed(2)}</span>
                 </div>
+                {summary.discount > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>Discount / Exp:</span>
+                    <span>-₹{summary.discount.toFixed(2)}</span>
+                  </div>
+                )}
                 {applyGst && (
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span>GST (5%):</span>
@@ -642,20 +705,42 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                 )}
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: '13px', marginTop: '3px' }}>
                   <span>CURRENT BILL:</span>
-                  <span>₹{finalTotal.toFixed(2)}</span>
+                  <span>₹{summary.billTotal.toFixed(2)}</span>
                 </div>
-                {prevCredit > 0 && (
+                {summary.prevDue > 0 && (
                   <>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '3px', color: '#b91c1c' }}>
                       <span>Previous Due:</span>
-                      <span>₹{prevCredit.toFixed(2)}</span>
+                      <span>₹{summary.prevDue.toFixed(2)}</span>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: '13px', marginTop: '3px', borderTop: '1px solid #0f172a', paddingTop: '3px' }}>
-                      <span>NET TOTAL DUE:</span>
-                      <span>₹{totalAccountDue.toFixed(2)}</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, marginTop: '2px' }}>
+                      <span>Bill + Pre Due:</span>
+                      <span>₹{summary.billPlusPreDue.toFixed(2)}</span>
                     </div>
                   </>
                 )}
+                {summary.cashPaid > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '2px' }}>
+                    <span>Cash Paid:</span>
+                    <span>-₹{summary.cashPaid.toFixed(2)}</span>
+                  </div>
+                )}
+                {summary.gpayPaid > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '2px' }}>
+                    <span>GPay / UPI Paid:</span>
+                    <span>-₹{summary.gpayPaid.toFixed(2)}</span>
+                  </div>
+                )}
+                {summary.totalPaid > 0 && summary.cashPaid === 0 && summary.gpayPaid === 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '2px' }}>
+                    <span>Paid Amount:</span>
+                    <span>-₹{summary.totalPaid.toFixed(2)}</span>
+                  </div>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: '13px', marginTop: '3px', borderTop: '1px solid #0f172a', paddingTop: '3px' }}>
+                  <span>NET ACCOUNT DUE:</span>
+                  <span>₹{totalAccountDue.toFixed(2)}</span>
+                </div>
               </div>
 
               {/* Thermal Footer */}
@@ -854,8 +939,14 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '0.35rem' }}>
                     <span style={{ color: '#475569' }}>Invoice Subtotal:</span>
-                    <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>₹{subtotal.toFixed(2)}</span>
+                    <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>₹{rawItemsTotal.toFixed(2)}</span>
                   </div>
+                  {summary.discount > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '0.35rem' }}>
+                      <span style={{ color: '#475569' }}>Discount / Expense:</span>
+                      <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#b91c1c' }}>-₹{summary.discount.toFixed(2)}</span>
+                    </div>
+                  )}
                   <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '0.35rem' }}>
                     <span style={{ color: '#475569' }}>Tax / GST (5%):</span>
                     <span style={{ fontFamily: 'monospace', color: applyGst ? '#0f172a' : '#94a3b8' }}>
@@ -870,41 +961,65 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                       display: 'flex',
                       justifyContent: 'space-between',
                       fontWeight: 800,
-                      fontSize: '0.98rem',
+                      fontSize: '0.96rem',
                       color: '#b91c1c',
                     }}
                   >
                     <span>Current Bill Total:</span>
-                    <span style={{ fontFamily: 'monospace' }}>₹{finalTotal.toFixed(2)}</span>
+                    <span style={{ fontFamily: 'monospace' }}>₹{summary.billTotal.toFixed(2)}</span>
                   </div>
 
-                  {prevCredit > 0 && (
-                    <div style={{ borderTop: '1px dashed #cbd5e1', marginTop: '0.5rem', paddingTop: '0.45rem' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: '#475569' }}>
-                        <span>Previous Outstanding Due:</span>
-                        <span style={{ fontFamily: 'monospace', color: '#b91c1c', fontWeight: 700 }}>₹{prevCredit.toFixed(2)}</span>
+                  <div style={{ borderTop: '1px dashed #cbd5e1', marginTop: '0.45rem', paddingTop: '0.4rem', display: 'flex', flexDirection: 'column', gap: '0.28rem' }}>
+                    {summary.prevDue > 0 && (
+                      <>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: '#475569' }}>
+                          <span>Previous Outstanding Due:</span>
+                          <span style={{ fontFamily: 'monospace', color: '#b91c1c', fontWeight: 700 }}>₹{summary.prevDue.toFixed(2)}</span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: '#0f172a', fontWeight: 700 }}>
+                          <span>Bill + Previous Due:</span>
+                          <span style={{ fontFamily: 'monospace' }}>₹{summary.billPlusPreDue.toFixed(2)}</span>
+                        </div>
+                      </>
+                    )}
+                    {summary.cashPaid > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: '#0f172a' }}>
+                        <span>Cash Paid:</span>
+                        <span style={{ fontFamily: 'monospace', color: '#b91c1c', fontWeight: 700 }}>-₹{summary.cashPaid.toFixed(2)}</span>
                       </div>
-                      <div
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          fontWeight: 900,
-                          fontSize: '1rem',
-                          color: '#0f172a',
-                          background: '#fef2f2',
-                          padding: '0.35rem 0.5rem',
-                          borderRadius: '4px',
-                          marginTop: '4px',
-                          border: '1px solid #fecaca',
-                        }}
-                      >
-                        <span>Net Account Due:</span>
-                        <span style={{ fontFamily: 'monospace', color: '#b91c1c' }}>
-                          ₹{totalAccountDue.toFixed(2)}
-                        </span>
+                    )}
+                    {summary.gpayPaid > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: '#0f172a' }}>
+                        <span>GPay / UPI Paid:</span>
+                        <span style={{ fontFamily: 'monospace', color: '#b91c1c', fontWeight: 700 }}>-₹{summary.gpayPaid.toFixed(2)}</span>
                       </div>
+                    )}
+                    {summary.totalPaid > 0 && summary.cashPaid === 0 && summary.gpayPaid === 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: '#0f172a' }}>
+                        <span>Paid Amount:</span>
+                        <span style={{ fontFamily: 'monospace', color: '#b91c1c', fontWeight: 700 }}>-₹{summary.totalPaid.toFixed(2)}</span>
+                      </div>
+                    )}
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        fontWeight: 900,
+                        fontSize: '1rem',
+                        color: '#0f172a',
+                        background: '#fef2f2',
+                        padding: '0.35rem 0.5rem',
+                        borderRadius: '4px',
+                        marginTop: '3px',
+                        border: '1px solid #fecaca',
+                      }}
+                    >
+                      <span>Net Account Due:</span>
+                      <span style={{ fontFamily: 'monospace', color: '#b91c1c' }}>
+                        ₹{totalAccountDue.toFixed(2)}
+                      </span>
                     </div>
-                  )}
+                  </div>
                 </div>
               </div>
 

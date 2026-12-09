@@ -45,6 +45,8 @@ class OrderSerializer(serializers.ModelSerializer):
     previous_balance = serializers.SerializerMethodField()
     balance_after = serializers.SerializerMethodField()
     paid_amount = serializers.SerializerMethodField()
+    paid_cash = serializers.SerializerMethodField()
+    paid_gpay = serializers.SerializerMethodField()
     order_date = RobustDateField(read_only=True)
 
     class Meta:
@@ -76,6 +78,8 @@ class OrderSerializer(serializers.ModelSerializer):
             "previous_balance",
             "balance_after",
             "paid_amount",
+            "paid_cash",
+            "paid_gpay",
         ]
         read_only_fields = [
             "id",
@@ -90,6 +94,8 @@ class OrderSerializer(serializers.ModelSerializer):
             "previous_balance",
             "balance_after",
             "paid_amount",
+            "paid_cash",
+            "paid_gpay",
         ]
 
     @extend_schema_field(OpenApiTypes.STR)
@@ -165,20 +171,51 @@ class OrderSerializer(serializers.ModelSerializer):
             pass
         return "0.00"
 
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_paid_amount(self, obj):
+    def _completed_payments_for_order(self, obj):
         try:
             has_prefetched = hasattr(obj, "_prefetched_objects_cache") and "payments" in obj._prefetched_objects_cache
             if has_prefetched:
-                payments = obj.payments.all()
+                linked = [p for p in obj.payments.all() if getattr(p, "status", "COMPLETED") == "COMPLETED"]
             else:
                 from apps.payments.models import Payment
-                payments = Payment.objects.filter(order=obj)
-            total_p = sum((Decimal(str(p.amount)) for p in payments), Decimal("0.00"))
-            return str(total_p.quantize(Decimal("0.01")))
+                linked = list(Payment.objects.filter(order=obj, status="COMPLETED"))
+            if linked:
+                return linked
+            # Fallback: include unlinked customer payments recorded on the same order date.
+            if obj.customer_id and obj.order_date:
+                from apps.payments.models import Payment
+                return list(
+                    Payment.objects.filter(
+                        customer_id=obj.customer_id,
+                        order__isnull=True,
+                        status="COMPLETED",
+                        received_at__date=obj.order_date,
+                    )
+                )
         except Exception:
             pass
-        return "0.00"
+        return []
+
+    @extend_schema_field(OpenApiTypes.STR)
+    def get_paid_amount(self, obj):
+        total_p = sum((Decimal(str(p.amount)) for p in self._completed_payments_for_order(obj)), Decimal("0.00"))
+        return str(total_p.quantize(Decimal("0.01")))
+
+    @extend_schema_field(OpenApiTypes.STR)
+    def get_paid_cash(self, obj):
+        total_c = sum(
+            (Decimal(str(p.amount)) for p in self._completed_payments_for_order(obj) if p.payment_method == "CASH"),
+            Decimal("0.00"),
+        )
+        return str(total_c.quantize(Decimal("0.01")))
+
+    @extend_schema_field(OpenApiTypes.STR)
+    def get_paid_gpay(self, obj):
+        total_g = sum(
+            (Decimal(str(p.amount)) for p in self._completed_payments_for_order(obj) if p.payment_method == "GPAY_UPI"),
+            Decimal("0.00"),
+        )
+        return str(total_g.quantize(Decimal("0.01")))
 
 
 class OrderItemCreateInputSerializer(serializers.Serializer):

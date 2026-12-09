@@ -107,10 +107,91 @@ export interface InvoiceShareData {
   date: string;
   items: Array<{ name: string; quantity: number; unitPrice: string | number; subtotal: string | number }>;
   totalAmount: string | number;
+  discountAmount?: string | number;
   gstAmount?: string | number;
+  paidCash?: string | number;
+  paidGpay?: string | number;
   paidAmount?: string | number;
   outstandingBalance?: string | number;
   businessOverride?: Partial<DynamicStoreInfo>;
+}
+
+export interface BillSummaryCalc {
+  billTotal: number;
+  discount: number;
+  gst: number;
+  prevDue: number;
+  billPlusPreDue: number;
+  cashPaid: number;
+  gpayPaid: number;
+  totalPaid: number;
+  netAccountDue: number;
+}
+
+export function computeBillSummary(input: {
+  billTotal?: number | string;
+  discount?: number | string;
+  gst?: number | string;
+  prevDue?: number | string;
+  cashPaid?: number | string;
+  gpayPaid?: number | string;
+  paidAmount?: number | string;
+}): BillSummaryCalc {
+  const round2 = (n: number) => Math.round((Math.max(0, n) + Number.EPSILON) * 100) / 100;
+  const billTotal = round2(Number(input.billTotal || 0));
+  const discount = round2(Number(input.discount || 0));
+  const gst = round2(Number(input.gst || 0));
+  const prevDue = round2(Number(input.prevDue || 0));
+  const cashPaid = round2(Number(input.cashPaid || 0));
+  const gpayPaid = round2(Number(input.gpayPaid || 0));
+  const totalPaid = round2(Math.max(cashPaid + gpayPaid, Number(input.paidAmount || 0)));
+  const billPlusPreDue = round2(prevDue + billTotal);
+  const netAccountDue = round2(Math.max(0, billPlusPreDue - totalPaid));
+  return {
+    billTotal,
+    discount,
+    gst,
+    prevDue,
+    billPlusPreDue,
+    cashPaid,
+    gpayPaid,
+    totalPaid,
+    netAccountDue,
+  };
+}
+
+export function generateInvoiceCaption(data: Omit<InvoiceShareData, 'items'>): string {
+  const store = getDynamicStoreInfo(data.businessOverride);
+  const s = computeBillSummary({
+    billTotal: data.totalAmount,
+    discount: data.discountAmount,
+    gst: data.gstAmount,
+    prevDue: data.outstandingBalance,
+    cashPaid: data.paidCash,
+    gpayPaid: data.paidGpay,
+    paidAmount: data.paidAmount,
+  });
+
+  const lines = [
+    `*${store.businessName.toUpperCase()}*`,
+    `TAX INVOICE: *#${data.orderNumber}*`,
+    `Date: ${data.date}`,
+    `Customer: *${data.customerName}*`,
+  ];
+  if (s.discount > 0) lines.push(`Discount: -₹${s.discount.toFixed(2)}`);
+  lines.push(`Current Bill: ₹${s.billTotal.toFixed(2)}`);
+  if (s.prevDue > 0) {
+    lines.push(`Previous Due: ₹${s.prevDue.toFixed(2)}`);
+    lines.push(`Bill + Pre Due: ₹${s.billPlusPreDue.toFixed(2)}`);
+  }
+  if (s.cashPaid > 0) lines.push(`Cash Paid: -₹${s.cashPaid.toFixed(2)}`);
+  if (s.gpayPaid > 0) lines.push(`GPay / UPI Paid: -₹${s.gpayPaid.toFixed(2)}`);
+  if (s.totalPaid > 0 && s.cashPaid === 0 && s.gpayPaid === 0) {
+    lines.push(`Paid Amount: -₹${s.totalPaid.toFixed(2)}`);
+  }
+  lines.push(`*Net Account Due: ₹${s.netAccountDue.toFixed(2)}*`);
+  lines.push('', `Thank you for choosing ${store.businessName}!`);
+  return lines.join('\n');
 }
 
 export function generateInvoiceMessage(data: InvoiceShareData): string {
@@ -123,10 +204,15 @@ export function generateInvoiceMessage(data: InvoiceShareData): string {
     )
     .join('\n');
 
-  const total = Number(data.totalAmount || 0);
-  const gst = Number(data.gstAmount || 0);
-  const paid = Number(data.paidAmount || 0);
-  const outstanding = Number(data.outstandingBalance || 0);
+  const s = computeBillSummary({
+    billTotal: data.totalAmount,
+    discount: data.discountAmount,
+    gst: data.gstAmount,
+    prevDue: data.outstandingBalance,
+    cashPaid: data.paidCash,
+    gpayPaid: data.paidGpay,
+    paidAmount: data.paidAmount,
+  });
 
   let text = `*${store.businessName.toUpperCase()}*\n`;
   if (store.gstNumber) {
@@ -134,23 +220,35 @@ export function generateInvoiceMessage(data: InvoiceShareData): string {
   }
   text += `Ph: ${store.businessPhone}\n`;
   text += `--------------------------------\n`;
-  text += `TAX INVOICE / BILL: *#${data.orderNumber}*\n`;
+  text += `TAX INVOICE: *#${data.orderNumber}*\n`;
   text += `Date: ${data.date}\n`;
   text += `Customer: *${data.customerName}*\n`;
   text += `--------------------------------\n`;
-  text += `*ITEMS:*\n${itemLines}\n\n`;
-  text += `*Subtotal:* ₹${(gst > 0 ? total - gst : total).toFixed(2)}\n`;
-  if (gst > 0) {
-    text += `*GST (5%):* ₹${gst.toFixed(2)}\n`;
+  if (itemLines) {
+    text += `*ITEMS:*\n${itemLines}\n\n`;
   }
-  text += `*Current Bill Total:* ₹${total.toFixed(2)}\n`;
-  if (paid > 0) {
-    text += `*Paid Amount:* ₹${paid.toFixed(2)}\n`;
+  if (s.discount > 0) {
+    text += `*Discount / Expense:* -₹${s.discount.toFixed(2)}\n`;
   }
-  if (outstanding > 0) {
-    text += `*Previous Due:* ₹${outstanding.toFixed(2)}\n`;
-    text += `*Total Account Due:* ₹${(outstanding + (total - paid)).toFixed(2)}\n`;
+  if (s.gst > 0) {
+    text += `*Subtotal:* ₹${(s.billTotal - s.gst).toFixed(2)}\n`;
+    text += `*GST (5%):* ₹${s.gst.toFixed(2)}\n`;
   }
+  text += `*Current Bill Total:* ₹${s.billTotal.toFixed(2)}\n`;
+  if (s.prevDue > 0) {
+    text += `*Previous Due:* ₹${s.prevDue.toFixed(2)}\n`;
+    text += `*Bill + Pre Due:* ₹${s.billPlusPreDue.toFixed(2)}\n`;
+  }
+  if (s.cashPaid > 0) {
+    text += `*Cash Paid:* -₹${s.cashPaid.toFixed(2)}\n`;
+  }
+  if (s.gpayPaid > 0) {
+    text += `*GPay / UPI Paid:* -₹${s.gpayPaid.toFixed(2)}\n`;
+  }
+  if (s.totalPaid > 0 && s.cashPaid === 0 && s.gpayPaid === 0) {
+    text += `*Paid Amount:* -₹${s.totalPaid.toFixed(2)}\n`;
+  }
+  text += `*Net Account Due:* ₹${s.netAccountDue.toFixed(2)}\n`;
   if (store.upiId) {
     text += `\n*UPI Payment:* \`${store.upiId}\`\n`;
   }
