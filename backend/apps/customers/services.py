@@ -144,7 +144,7 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
         transaction_type=CreditTransaction.TransactionType.ADJUSTMENT,
         reference_order__isnull=True,
         created_at__date=target_date,
-    ).order_by("created_at")
+    ).order_by("created_at", "id")
     for adj in target_adj_qs:
         # Prioritize explicit "set to ₹" previous due adjustments
         if adj.customer_id not in target_adjs or "set to" in (adj.notes or "").lower():

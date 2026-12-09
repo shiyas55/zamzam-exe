@@ -190,3 +190,44 @@ class PaymentAndCreditLedgerTests(APITestCase):
 
         self.shop.refresh_from_db()
         self.assertEqual(self.shop.current_balance, Decimal("-400.00"))
+
+    def test_set_balance_updates_existing_order_previous_balance_and_split_payments(self):
+        self.client.force_authenticate(user=self.owner)
+        order_res = self.client.post("/api/v1/orders/", {
+            "customer_id": str(self.shop.id),
+            "order_date": "2026-10-05",
+            "items": [{"product_id": str(self.product.id), "quantity": 10}],
+            "notes": "Initial order"
+        }, format="json")
+        self.assertEqual(order_res.status_code, status.HTTP_201_CREATED)
+        order_id = order_res.data["id"]
+
+        # Record split Cash + GPay payments on that order
+        self.client.post("/api/v1/payments/sync-daily-payment/", {
+            "customer_id": str(self.shop.id),
+            "date": "2026-10-05",
+            "cash_amount": "120.00",
+            "gpay_amount": "80.00",
+            "order_id": order_id,
+        }, format="json")
+
+        # Edit Previous Due twice on the same date while order already exists
+        self.client.post(f"/api/v1/customers/{self.shop.id}/set-balance/", {
+            "balance": "150.00",
+            "date": "2026-10-05",
+        }, format="json")
+        self.client.post(f"/api/v1/customers/{self.shop.id}/set-balance/", {
+            "balance": "225.00",
+            "date": "2026-10-05",
+        }, format="json")
+
+        detail = self.client.get(f"/api/v1/orders/{order_id}/")
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(detail.data["previous_balance"]), Decimal("225.00"))
+        self.assertEqual(Decimal(detail.data["paid_cash"]), Decimal("120.00"))
+        self.assertEqual(Decimal(detail.data["paid_gpay"]), Decimal("80.00"))
+        self.assertEqual(Decimal(detail.data["paid_amount"]), Decimal("200.00"))
+
+        balances = self.client.get("/api/v1/customers/balances-for-date/?date=2026-10-05")
+        self.assertEqual(balances.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(balances.data[str(self.shop.id)]), Decimal("225.00"))

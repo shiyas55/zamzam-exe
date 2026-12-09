@@ -443,6 +443,7 @@ export const CreateOrderPage: React.FC = () => {
   const [prevDueRow, setPrevDueRow] = useState<OrderRow | null>(null);
   const [prevDueAmount, setPrevDueAmount] = useState('');
   const [prevDueError, setPrevDueError] = useState<string | null>(null);
+  const [prevDueSaving, setPrevDueSaving] = useState(false);
   const [openingBalances, setOpeningBalances] = useState<Record<string, string>>({});
 
   const handleOpenPrevDueModal = (row: OrderRow) => {
@@ -1707,7 +1708,7 @@ export const CreateOrderPage: React.FC = () => {
 
   const handleSavePrevDue = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!prevDueRow) return;
+    if (!prevDueRow || prevDueSaving) return;
 
     const val = parseFloat(prevDueAmount.trim() || '0');
     if (isNaN(val) || val < 0) {
@@ -1719,42 +1720,52 @@ export const CreateOrderPage: React.FC = () => {
     const targetRow = prevDueRow;
     const fin = getRowFinancials(targetRow);
     const todayUnpaid = targetRow.orderId ? Math.max(0, fin.netBill - fin.rowPaid) : 0;
-    const targetTotalBalance = (val + todayUnpaid).toFixed(2);
+    const fallbackTotalBalance = (val + todayUnpaid).toFixed(2);
 
-    // 1. Update in rows state immediately so today's sheet, previous due, and balance due update dynamically live
-    setRows((prev) =>
-      prev.map((r) =>
-        r.rowId === targetRow.rowId || (targetRow.customerId && r.customerId === targetRow.customerId)
-          ? { ...r, customerBalance: formattedAmount }
-          : r
-      )
-    );
+    setPrevDueSaving(true);
+    setPrevDueError(null);
+    let confirmedBalance = formattedAmount;
+    let confirmedCurrentBalance = fallbackTotalBalance;
 
-    // 2. Also update in customers and openingBalances state for software display
-    if (targetRow.customerId) {
-      setOpeningBalances((prev) => ({ ...prev, [targetRow.customerId!]: formattedAmount }));
-      setCustomers((prev) =>
-        prev.map((c) => (c.id === targetRow.customerId ? { ...c, current_balance: targetTotalBalance } : c))
-      );
-    }
-
-    setSuccessBanner(`Previous Due for "${targetRow.customerName || 'shop'}" updated to ${formatCurrency(formattedAmount)}!`);
-    setTimeout(() => setSuccessBanner(null), 3000);
-    setIsPrevDueModalOpen(false);
-
-    // 3. Persist date-aware previous due to backend database!
     if (targetRow.customerId) {
       try {
-        await customerService.setBalance(
+        const res = await customerService.setBalance(
           targetRow.customerId,
           formattedAmount,
           orderDate,
           `Previous due on ${orderDate} set to ₹${formattedAmount} from Fast Wholesale Entry`
         );
-      } catch (err) {
-        console.error('Failed to persist previous due to database:', err);
+        if (res?.current_balance !== undefined) {
+          confirmedCurrentBalance = res.current_balance;
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Failed to save Previous Due. Please try again.';
+        setPrevDueError(msg);
+        setPrevDueSaving(false);
+        return;
       }
     }
+
+    // Update rows, openingBalances, and customers state cleanly after DB confirms
+    setRows((prev) =>
+      prev.map((r) =>
+        r.rowId === targetRow.rowId || (targetRow.customerId && r.customerId === targetRow.customerId)
+          ? { ...r, customerBalance: confirmedBalance }
+          : r
+      )
+    );
+
+    if (targetRow.customerId) {
+      setOpeningBalances((prev) => ({ ...prev, [targetRow.customerId!]: confirmedBalance }));
+      setCustomers((prev) =>
+        prev.map((c) => (c.id === targetRow.customerId ? { ...c, current_balance: confirmedCurrentBalance } : c))
+      );
+    }
+
+    setPrevDueSaving(false);
+    setIsPrevDueModalOpen(false);
+    setSuccessBanner(`Previous Due for "${targetRow.customerName || 'shop'}" updated to ${formatCurrency(confirmedBalance)}!`);
+    setTimeout(() => setSuccessBanner(null), 3000);
   };
 
   // Select customer for a custom row or existing row
@@ -1988,28 +1999,55 @@ export const CreateOrderPage: React.FC = () => {
     try {
       const cust = customers.find((c) => c.id === row.customerId) || null;
       const fin = getRowFinancials(row);
+      const effectivePrevDue = fin.prevDue.toFixed(2);
       if (row.orderId) {
         const fullOrder = await orderService.getOrder(row.orderId);
         const mergedOrder: Order = {
           ...fullOrder,
-          previous_balance: fullOrder.previous_balance ?? fin.prevDue.toFixed(2),
+          previous_balance: effectivePrevDue,
           paid_cash: Number(fullOrder.paid_cash || 0) > 0 ? fullOrder.paid_cash : fin.cash.toFixed(2),
           paid_gpay: Number(fullOrder.paid_gpay || 0) > 0 ? fullOrder.paid_gpay : fin.gpay.toFixed(2),
           paid_amount: Number(fullOrder.paid_amount || 0) > 0 ? fullOrder.paid_amount : fin.rowPaid.toFixed(2),
         };
         setInvoiceModalOrder({ order: mergedOrder, customer: cust || fullOrder.customer_details });
       } else {
-        // If order hasn't been submitted yet today, open bill statement with row items, cash/gpay & balance
+        // Build line items from sheet quantities so unsaved single bill matches Bulk Send identically
+        const activeProducts = products.length > 0 ? products : [
+          ...(kubbusProduct ? [kubbusProduct] : []),
+          ...(romaliProduct ? [romaliProduct] : []),
+        ];
+        const draftItems: any[] = [];
+        activeProducts.forEach((prod) => {
+          let qStr = row.productQuantities?.[prod.id];
+          if (qStr === undefined) {
+            if (kubbusProduct && prod.id === kubbusProduct.id) qStr = row.kubbusQty;
+            else if (romaliProduct && prod.id === romaliProduct.id) qStr = row.romaliQty;
+          }
+          const qty = parseInt(qStr || '0', 10) || 0;
+          if (qty > 0) {
+            const unitPrice = getProductPriceForCustomer(row.customerId, prod);
+            draftItems.push({
+              id: `draft-${prod.id}`,
+              product: prod.id,
+              product_details: prod,
+              quantity: qty,
+              unit_price: unitPrice.toFixed(2),
+              subtotal: (qty * unitPrice).toFixed(2),
+            });
+          }
+        });
         const mockOrder: any = {
           id: 'temp-' + (row.customerId || 'shop'),
           order_number: row.orderNumber || 'BILL-' + (cust?.phone?.slice(-4) || 'DUE'),
           order_date: orderDate,
           customer: row.customerId,
           customer_details: cust,
-          items: [],
+          route_details: row.customerRoute ? { name: row.customerRoute } : cust?.route_details,
+          driver_name: row.driverName || '',
+          items: draftItems,
           total_amount: fin.netBill.toFixed(2),
           shop_expense: fin.discount.toFixed(2),
-          previous_balance: fin.prevDue.toFixed(2),
+          previous_balance: effectivePrevDue,
           paid_cash: fin.cash.toFixed(2),
           paid_gpay: fin.gpay.toFixed(2),
           paid_amount: fin.rowPaid.toFixed(2),
@@ -3433,7 +3471,7 @@ export const CreateOrderPage: React.FC = () => {
         created.current_balance = initialBalance;
         // Ensure balance is committed to DB if not set during creation
         try {
-          await customerService.setBalance(created.id, openingBalanceStr, 'Initial shop opening balance');
+          await customerService.setBalance(created.id, openingBalanceStr, orderDate, 'Initial shop opening balance');
         } catch {
           // ignore if already set
         }
@@ -7778,6 +7816,7 @@ export const CreateOrderPage: React.FC = () => {
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
                 <button
                   type="button"
+                  disabled={prevDueSaving}
                   className="btn btn-secondary"
                   onClick={() => setIsPrevDueModalOpen(false)}
                   style={{ height: '34px', fontSize: '0.82rem' }}
@@ -7786,11 +7825,12 @@ export const CreateOrderPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
+                  disabled={prevDueSaving}
                   className="btn btn-primary"
                   style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', height: '34px', fontSize: '0.82rem', fontWeight: 700 }}
                 >
                   <Save size={14} />
-                  <span>Save Amount</span>
+                  <span>{prevDueSaving ? 'Saving...' : 'Save Amount'}</span>
                 </button>
               </div>
             </form>

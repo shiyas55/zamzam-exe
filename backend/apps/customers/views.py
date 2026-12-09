@@ -315,26 +315,48 @@ class CustomerViewSet(viewsets.ModelViewSet):
         else:
             target_date = timezone.now().astimezone(kolkata_tz).date()
 
+        from django.db import transaction
         from .services import get_customers_opening_balances_for_date
-        current_opening_balances = get_customers_opening_balances_for_date(target_date=target_date, customer_ids=[customer.id])
-        current_opening = Decimal(current_opening_balances.get(str(customer.id), str(customer.current_balance)))
+        from apps.credits.models import CreditTransaction
+        from apps.credits.services import record_adjustment_service
 
-        delta = (new_balance - current_opening).quantize(Decimal("0.01"))
-        if delta != Decimal("0.00"):
-            from apps.credits.services import record_adjustment_service
-            # Create adjustment timestamped to target_date at 00:00:01 IST
-            adj_dt = datetime.datetime.combine(target_date, datetime.time(0, 0, 1))
-            adj_time = timezone.make_aware(adj_dt, kolkata_tz)
+        with transaction.atomic():
+            current_opening_balances = get_customers_opening_balances_for_date(target_date=target_date, customer_ids=[customer.id])
+            current_opening = Decimal(current_opening_balances.get(str(customer.id), str(customer.current_balance)))
 
-            tx = record_adjustment_service(
-                customer_id=customer.id,
-                amount=delta,
-                notes=request.data.get("notes") or f"Previous due on {target_date} set to ₹{new_balance} from Fast Wholesale Entry",
-                recorded_by=request.user,
-            )
-            # Ensure adjustment timestamp is precisely target_date so historical days prior to target_date are unaffected
-            tx.created_at = adj_time
-            tx.save(update_fields=["created_at"])
+            delta = (new_balance - current_opening).quantize(Decimal("0.01"))
+            if delta != Decimal("0.00"):
+                # Create adjustment timestamped to target_date at 00:00:01+ IST (monotonically ordered across multiple edits)
+                existing_count = CreditTransaction.objects.filter(
+                    customer=customer,
+                    transaction_type=CreditTransaction.TransactionType.ADJUSTMENT,
+                    reference_order__isnull=True,
+                    created_at__date=target_date,
+                ).count()
+                adj_dt = datetime.datetime.combine(target_date, datetime.time(0, 0, 1)) + datetime.timedelta(seconds=existing_count)
+                adj_time = timezone.make_aware(adj_dt, kolkata_tz)
+
+                tx = record_adjustment_service(
+                    customer_id=customer.id,
+                    amount=delta,
+                    notes=request.data.get("notes") or f"Previous due on {target_date} set to ₹{new_balance} from Fast Wholesale Entry",
+                    recorded_by=request.user,
+                )
+                # Ensure adjustment timestamp is precisely target_date so historical days prior to target_date are unaffected
+                tx.created_at = adj_time
+                tx.save(update_fields=["created_at"])
+
+            # Keep same-day order credit ledger snapshots aligned so Single Bill / Order views show updated Pre Due
+            order_sales = CreditTransaction.objects.filter(
+                customer=customer,
+                transaction_type=CreditTransaction.TransactionType.CREDIT_SALE,
+                reference_order__order_date=target_date,
+            ).exclude(reference_order__status="CANCELLED").order_by("created_at", "id")
+            running_balance = new_balance
+            for sale_tx in order_sales:
+                running_balance = (running_balance + sale_tx.amount).quantize(Decimal("0.01"))
+                sale_tx.balance_after = running_balance
+                sale_tx.save(update_fields=["balance_after"])
 
         customer.refresh_from_db()
         return Response({
