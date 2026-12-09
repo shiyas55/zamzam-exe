@@ -26,9 +26,10 @@ function readUiPrefs() {
     return {
       zoomLevel: clampZoom(raw.zoomLevel ?? 70),
       fullscreen: raw.fullscreen !== false,
+      openAtLogin: typeof raw.openAtLogin === 'boolean' ? raw.openAtLogin : undefined,
     };
   } catch {
-    return { zoomLevel: 70, fullscreen: true };
+    return { zoomLevel: 70, fullscreen: true, openAtLogin: undefined };
   }
 }
 
@@ -36,14 +37,27 @@ function writeUiPrefs(patch) {
   const next = { ...readUiPrefs(), ...patch };
   next.zoomLevel = clampZoom(next.zoomLevel);
   next.fullscreen = next.fullscreen !== false;
+  if (typeof next.openAtLogin !== 'boolean') delete next.openAtLogin;
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(prefsPath, JSON.stringify(next, null, 2), { mode: 0o600 });
   return next;
 }
 
+function syncWindowsAutoStart(prefs) {
+  if (process.platform !== 'win32' || !app.isPackaged) return;
+  try {
+    const desired = prefs.openAtLogin !== false;
+    app.setLoginItemSettings({ openAtLogin: desired, path: process.execPath });
+    if (prefs.openAtLogin === undefined) writeUiPrefs({ openAtLogin: true });
+  } catch (err) {
+    console.warn('Unable to configure Windows startup setting:', err?.message || err);
+  }
+}
+
 function showWindow() {
   if (!window) return;
   const prefs = readUiPrefs();
+  syncWindowsAutoStart(prefs);
   if (prefs.fullscreen && !window.isFullScreen()) window.setFullScreen(true);
   else if (!prefs.fullscreen && !window.isMaximized()) window.maximize();
   window.show();
@@ -163,6 +177,7 @@ if (single) app.whenReady().then(async () => {
     callback({ requestHeaders: details.requestHeaders });
   });
   const prefs = readUiPrefs();
+  syncWindowsAutoStart(prefs);
   ipcMain.on('zamzam:get-zoom-sync', event => { event.returnValue = readUiPrefs().zoomLevel; });
   ipcMain.on('zamzam:set-zoom-sync', (event, zoom) => {
     const updated = writeUiPrefs({ zoomLevel: zoom });
@@ -253,7 +268,11 @@ if (single) app.whenReady().then(async () => {
     { label: 'Open WhatsApp QR', click: openWhatsAppQrWindow },
     { label: 'Open workspace folder', click: () => shell.openPath(dataDir) },
     ...(process.platform === 'win32' ? [{ label: 'Start at Windows sign-in', type: 'checkbox',
-      checked: app.getLoginItemSettings().openAtLogin, click: item => app.setLoginItemSettings({ openAtLogin: item.checked }) }] : []),
+      checked: app.getLoginItemSettings({ path: process.execPath }).openAtLogin,
+      click: item => {
+        app.setLoginItemSettings({ openAtLogin: item.checked, path: process.execPath });
+        writeUiPrefs({ openAtLogin: item.checked });
+      } }] : []),
     { type: 'separator' }, { label: 'Quit Zamzam (pauses backups)', click: () => app.quit() }
   ]));
   tray.on('double-click', showWindow);
