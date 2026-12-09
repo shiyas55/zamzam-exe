@@ -8,7 +8,7 @@ import {
   LayoutDashboard, PlusCircle, ShoppingCart, Store, Send, CreditCard,
   BookOpen, LogOut, Receipt, Sun, Moon, Truck,
   BarChart3, ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen, Menu, X, MessageCircle, Settings,
-  FolderArchive, UserCheck, Zap, Search, Bell, ArrowLeftRight,
+  FolderArchive, UserCheck, Zap, Search, ArrowLeftRight,
 } from 'lucide-react';
 import { DesktopWindowControls } from '../components/DesktopWindowControls';
 
@@ -317,36 +317,8 @@ export const ManagerLayout: React.FC = () => {
             />
           </div>
 
-          {/* Right Header Actions: Notification, Theme, User Pill (Strictly Red & White, AI flag removed) */}
+          {/* Right Header Actions: Theme, Owner Switch, User Pill */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexShrink: 0 }}>
-            {/* Notification Bell with Badge */}
-            <button
-              type="button"
-              className="header-action-btn"
-              title="Notifications"
-              style={{ position: 'relative', width: '34px', padding: 0 }}
-            >
-              <Bell size={16} color="#ffffff" />
-              <span style={{
-                position: 'absolute',
-                top: '4px',
-                right: '4px',
-                width: '14px',
-                height: '14px',
-                background: '#ffffff',
-                color: '#b91c1c',
-                borderRadius: '50%',
-                fontSize: '0.62rem',
-                fontWeight: 900,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                border: '1.5px solid #b91c1c'
-              }}>
-                2
-              </span>
-            </button>
-
             {/* Theme Toggle */}
             <button
               type="button"

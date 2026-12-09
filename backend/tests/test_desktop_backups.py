@@ -20,7 +20,7 @@ from apps.orders.services import create_order_service
 from apps.payments.services import record_payment_service
 from apps.credits.models import CreditTransaction
 from apps.desktop.models import BackupConfig, BackupRun
-from apps.desktop.backups import snapshot, restore_snapshot, run_backup, canonical, backup_gate
+from apps.desktop.backups import snapshot, restore_snapshot, run_backup, run_local_auto_backup, canonical, backup_gate
 from apps.desktop.middleware import DesktopBoundaryMiddleware
 
 
@@ -72,6 +72,19 @@ class DesktopBackupTests(TransactionTestCase):
         with patch("apps.desktop.backups.cloudinary.uploader.upload_large") as upload:
             self.assertIsNone(run_backup())
             upload.assert_not_called()
+
+    def test_local_auto_backup_runs_without_cloud_credentials_and_serves_file(self):
+        self.cfg.enabled = False; self.cfg.encrypted_secret = ""; self.cfg.save()
+        now = timezone.now()
+        run = run_local_auto_backup(scheduled=True, now=now)
+        self.assertIsNotNone(run)
+        self.assertEqual(run.status, "SUCCESS")
+        self.assertTrue((Path(self.temp.name) / "backups" / run.filename).exists())
+        self.assertIsNone(run_local_auto_backup(scheduled=True, now=now + timedelta(minutes=30)))
+        res = self.client.post("/api/v1/desktop/backups/local/")
+        self.assertEqual(res.status_code, 201)
+        dl = self.client.get(f"/api/v1/desktop/backups/files/{res.data['filename']}/")
+        self.assertEqual(dl.status_code, 200)
 
     def test_concurrent_backup_is_skipped(self):
         with backup_gate:

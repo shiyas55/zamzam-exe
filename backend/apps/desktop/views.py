@@ -1,11 +1,12 @@
 import json
 import threading
 
+from pathlib import Path
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import close_old_connections, transaction
-from django.http import FileResponse
+from django.http import FileResponse, Http404
 from django.utils import timezone
 from rest_framework import serializers, permissions
 from rest_framework.response import Response
@@ -14,7 +15,15 @@ from rest_framework.views import APIView
 from apps.accounts.models import User
 from apps.common.models import SystemSettings
 from apps.common.permissions import IsOwner
-from .backups import data_gate, restore_snapshot, run_backup, save_local_snapshot
+from .backups import (
+    data_gate,
+    list_local_backups,
+    local_backups_dir,
+    restore_snapshot,
+    run_backup,
+    run_local_auto_backup,
+    save_local_snapshot,
+)
 from .models import BackupConfig, BackupRun
 
 
@@ -63,10 +72,17 @@ class CloudInput(serializers.Serializer):
 
 def backup_status():
     cfg, _ = BackupConfig.objects.get_or_create(pk=1)
+    local_files, local_count = list_local_backups(limit=30)
+    last_local_at = local_files[0]["created_at"] if local_files else None
     return {
         "enabled": cfg.enabled, "cloud_name": cfg.cloud_name, "api_key": cfg.api_key,
         "has_secret": bool(cfg.encrypted_secret), "interval_minutes": 60,
         "next_run_at": cfg.next_run_at, "last_success_at": cfg.last_success_at,
+        "local_auto_enabled": True,
+        "local_backup_dir": str(local_backups_dir()),
+        "local_backup_count": local_count,
+        "last_local_backup_at": last_local_at,
+        "local_files": local_files,
         "workspace_id": getattr(settings, "DESKTOP_WORKSPACE_ID", "test"),
         "history": list(BackupRun.objects.values("id", "created_at", "completed_at", "status",
             "filename", "size_bytes", "record_count", "sha256", "message")[:30]),
@@ -114,6 +130,32 @@ class UploadBackupView(APIView):
                 close_old_connections()
         threading.Thread(target=task, daemon=True, name="manual-cloud-backup").start()
         return Response({"detail": "Backup requested. Check the history for the upload result."}, status=202)
+
+
+class LocalBackupNowView(APIView):
+    permission_classes = [IsOwner]
+
+    def post(self, request):
+        run = run_local_auto_backup(scheduled=False)
+        if not run:
+            return Response({"detail": "A backup is already running. Check history in a few seconds."}, status=409)
+        return Response({
+            "detail": f"Local JSON backup saved: {run.filename}",
+            "filename": run.filename,
+            "record_count": run.record_count,
+            "size_bytes": run.size_bytes,
+        }, status=201)
+
+
+class DownloadBackupFileView(APIView):
+    permission_classes = [IsOwner]
+
+    def get(self, request, filename):
+        root = local_backups_dir().resolve()
+        candidate = (root / Path(filename).name).resolve()
+        if candidate.parent != root or candidate.suffix != ".json" or not candidate.is_file():
+            raise Http404("Backup file not found.")
+        return FileResponse(candidate.open("rb"), as_attachment=True, filename=candidate.name, content_type="application/json")
 
 
 class ExportBackupView(APIView):

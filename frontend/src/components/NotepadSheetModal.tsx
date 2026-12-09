@@ -17,7 +17,6 @@ import {
   BookOpen,
   Database,
   RefreshCw,
-  Sparkles,
   ChevronDown,
   CheckSquare,
   List,
@@ -1011,16 +1010,16 @@ export const NotepadSheetModal: React.FC<{
                 borderRadius: '8px',
                 fontSize: '0.76rem',
                 fontWeight: 800,
-                backgroundColor: 'rgba(245, 158, 11, 0.18)',
-                color: '#fbbf24',
-                border: '1px solid rgba(245, 158, 11, 0.4)',
+                backgroundColor: '#fef2f2',
+                color: '#b91c1c',
+                border: '1px solid #fca5a5',
                 cursor: 'pointer',
                 transition: 'all 0.15s ease',
               }}
               title="Open pre-filled business templates for sales, expenses & notes"
             >
-              <Sparkles size={13} color="#fbbf24" />
-              <span>⚡ Sample Templates</span>
+              <FileSpreadsheet size={13} color="#dc2626" />
+              <span>Sample Templates</span>
             </button>
           </div>
 
@@ -1205,14 +1204,14 @@ export const NotepadSheetModal: React.FC<{
                     fontSize: '0.75rem',
                     fontWeight: 700,
                     backgroundColor: '#fffbeb',
-                    color: '#b45309',
-                    border: '1px solid #fde68a',
+                    color: '#b91c1c',
+                    border: '1px solid #fca5a5',
                     cursor: 'pointer',
                   }}
                   title="Load pre-filled sample sheet template"
                 >
-                  <Sparkles size={13} color="#d97706" />
-                  <span>⚡ Templates</span>
+                  <FileSpreadsheet size={13} color="#dc2626" />
+                  <span>Templates</span>
                 </button>
 
                 <input
@@ -1672,7 +1671,7 @@ export const NotepadSheetModal: React.FC<{
                     }}
                     title="Load sample business checklist or note template"
                   >
-                    <Sparkles size={13} color="#d97706" />
+                    <FileText size={13} color="#dc2626" />
                     <span>Samples</span>
                   </button>
                 </div>
@@ -2187,13 +2186,13 @@ export const NotepadSheetModal: React.FC<{
                       width: '36px',
                       height: '36px',
                       borderRadius: '8px',
-                      backgroundColor: 'rgba(245, 158, 11, 0.2)',
+                      backgroundColor: 'rgba(220, 38, 38, 0.25)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                     }}
                   >
-                    <Sparkles size={20} color="#fbbf24" />
+                    <FileSpreadsheet size={20} color="#ffffff" />
                   </div>
                   <div>
                     <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 900, letterSpacing: '-0.01em', color: '#ffffff' }}>
@@ -2391,7 +2390,7 @@ export const NotepadSheetModal: React.FC<{
                       onMouseEnter={(e) => ((e.currentTarget as HTMLButtonElement).style.opacity = '0.9')}
                       onMouseLeave={(e) => ((e.currentTarget as HTMLButtonElement).style.opacity = '1')}
                     >
-                      <Sparkles size={14} />
+                      <Check size={14} />
                       <span>1-Click Load Template</span>
                     </button>
                   </div>
@@ -2423,7 +2422,7 @@ export const NotepadSheetModal: React.FC<{
               border: '1px solid #334155',
             }}
           >
-            <Sparkles size={15} color="#fbbf24" />
+            <Check size={15} color="#ffffff" />
             <span>{toastMessage}</span>
           </div>
         )}

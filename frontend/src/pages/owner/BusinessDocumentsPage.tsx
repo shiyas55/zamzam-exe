@@ -289,9 +289,9 @@ export const BusinessDocumentsPage: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <div style={{
             width: 48, height: 48, borderRadius: '12px',
-            background: 'linear-gradient(135deg, #16a34a 0%, #059669 100%)',
+            background: 'linear-gradient(135deg, #dc2626 0%, #b91c1c 100%)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            color: '#fff', boxShadow: '0 6px 16px rgba(22,163,74,0.35)',
+            color: '#fff', boxShadow: '0 6px 16px rgba(220,38,38,0.28)',
           }}>
             <ShieldCheck size={26} />
           </div>
@@ -322,8 +322,8 @@ export const BusinessDocumentsPage: React.FC = () => {
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: '0.5rem',
                 height: '38px', padding: '0 1.25rem', fontWeight: 700,
-                background: 'linear-gradient(135deg, #16a34a 0%, #059669 100%)',
-                boxShadow: '0 4px 12px rgba(22,163,74,0.35)',
+                background: 'linear-gradient(135deg, #dc2626 0%, #b91c1c 100%)',
+                boxShadow: '0 4px 12px rgba(220,38,38,0.28)',
                 border: 'none',
               }}
             >
@@ -340,9 +340,9 @@ export const BusinessDocumentsPage: React.FC = () => {
         gap: '1rem', marginBottom: '1.5rem',
       }}>
         {[
-          { label: 'Total Documents', value: stats.total, icon: <FolderArchive size={20} color="#16a34a" />, sub: 'Zamzam Foods compliance files' },
-          { label: 'Storage Used', value: formatBytes(stats.totalStorage), icon: <HardDrive size={20} color="#0891b2" />, sub: 'Encrypted document storage' },
-          { label: 'Expiring Soon', value: stats.expiringSoon, icon: <Clock size={20} color="#d97706" />, sub: 'Renew within 30 days', alert: stats.expiringSoon > 0 },
+          { label: 'Total Documents', value: stats.total, icon: <FolderArchive size={20} color="#dc2626" />, sub: 'Zamzam Foods compliance files' },
+          { label: 'Storage Used', value: formatBytes(stats.totalStorage), icon: <HardDrive size={20} color="#dc2626" />, sub: 'Encrypted document storage' },
+          { label: 'Expiring Soon', value: stats.expiringSoon, icon: <Clock size={20} color="#dc2626" />, sub: 'Renew within 30 days', alert: stats.expiringSoon > 0 },
           { label: 'Expired', value: stats.expired, icon: <AlertTriangle size={20} color="#dc2626" />, sub: 'Requires urgent renewal', alert: stats.expired > 0 },
         ].map((card, i) => (
           <div key={i} className="card" style={{
@@ -416,9 +416,9 @@ export const BusinessDocumentsPage: React.FC = () => {
         }}>
           <div style={{
             width: 72, height: 72, borderRadius: '50%',
-            background: 'linear-gradient(135deg, #dcfce7, #d1fae5)',
+            background: '#fef2f2',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            color: '#16a34a',
+            color: '#dc2626',
           }}>
             <ShieldCheck size={36} />
           </div>
@@ -437,8 +437,8 @@ export const BusinessDocumentsPage: React.FC = () => {
               onClick={openUploadModal}
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.5rem',
-                background: 'linear-gradient(135deg, #16a34a 0%, #059669 100%)',
-                border: 'none', boxShadow: '0 4px 12px rgba(22,163,74,0.3)',
+                background: 'linear-gradient(135deg, #dc2626 0%, #b91c1c 100%)',
+                border: 'none', boxShadow: '0 4px 12px rgba(220,38,38,0.28)',
               }}>
               <UploadCloud size={16} />
               <span>Upload First Document</span>

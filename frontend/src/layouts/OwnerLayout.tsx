@@ -10,7 +10,7 @@ import {
   Lock, ChevronLeft, ChevronRight,
   PanelLeftClose, PanelLeftOpen, Menu, X, PlusCircle, MessageCircle, Settings,
   Wrench, AlertTriangle, Headphones, FolderArchive, UserCheck, Zap,
-  Search, Bell, FileSpreadsheet,
+  Search, FileSpreadsheet,
 } from 'lucide-react';
 import { NotepadSheetModal } from '../components/NotepadSheetModal';
 import { DesktopWindowControls } from '../components/DesktopWindowControls';
@@ -338,34 +338,6 @@ export const OwnerLayout: React.FC = () => {
             >
               <FileSpreadsheet size={15} />
               <span className="sidebar-toggle-label">Notepad & Sheet</span>
-            </button>
-
-            {/* Notification Bell with Badge */}
-            <button
-              type="button"
-              className="header-action-btn"
-              title="Notifications"
-              style={{ position: 'relative', width: '34px', padding: 0 }}
-            >
-              <Bell size={16} color="#ffffff" />
-              <span style={{
-                position: 'absolute',
-                top: '4px',
-                right: '4px',
-                width: '14px',
-                height: '14px',
-                background: '#ffffff',
-                color: '#b91c1c',
-                borderRadius: '50%',
-                fontSize: '0.62rem',
-                fontWeight: 900,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                border: '1.5px solid #b91c1c'
-              }}>
-                2
-              </span>
             </button>
 
             {/* Theme Toggle */}

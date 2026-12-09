@@ -4,8 +4,23 @@ import { useAuth } from '../context/AuthContext';
 import './desktop.css';
 
 type Run = { id: number; created_at: string; status: string; filename: string; size_bytes: number; record_count: number; message: string };
-type BackupState = { enabled: boolean; cloud_name: string; api_key: string; has_secret: boolean; next_run_at: string | null; last_success_at: string | null; history: Run[] };
-const when = (value: string | null) => value ? new Date(value).toLocaleString() : 'Not yet';
+type LocalFile = { filename: string; size_bytes: number; created_at: string };
+type BackupState = {
+  enabled: boolean;
+  cloud_name: string;
+  api_key: string;
+  has_secret: boolean;
+  next_run_at: string | null;
+  last_success_at: string | null;
+  local_auto_enabled?: boolean;
+  local_backup_dir?: string;
+  local_backup_count?: number;
+  last_local_backup_at?: string | null;
+  local_files?: LocalFile[];
+  history: Run[];
+};
+const when = (value: string | null | undefined) => value ? new Date(value).toLocaleString() : 'Not yet';
+const fmtSize = (bytes: number) => bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
 export function DatabaseStorageBackupSection() {
   const { user } = useAuth();
@@ -42,19 +57,29 @@ export function DatabaseStorageBackupSection() {
     await action(async () => {
       await apiClient.request('/desktop/backups/settings/', { method: 'PUT', body: JSON.stringify({ enabled, cloud_name: cloud, api_key: key, api_secret: secret }) });
       setSecret(''); await refresh();
-      setNotice(enabled ? 'Saved. The first backup will start within 30 seconds, then every hour.' : 'Automatic cloud backup is paused.');
+      setNotice(enabled ? 'Optional Cloudinary sync saved.' : 'Optional Cloudinary sync paused. Local automatic backups remain active.');
+    });
+  }
+  async function triggerAuthDownload(urlPath: string, fallbackName: string) {
+    const response = await fetch(`${getApiBaseUrl()}${urlPath}`, { credentials: 'include', headers: { Authorization: `Bearer ${localStorage.getItem('zamzam_access_token')}` } });
+    if (!response.ok) throw new Error('JSON download failed. Please sign in again and retry.');
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a'); link.href = url;
+    link.download = response.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] || fallbackName;
+    link.click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  async function backupLocalNow() {
+    await action(async () => {
+      const res = await apiClient.post<{ detail: string }>('/desktop/backups/local/');
+      await refresh();
+      setNotice(res.detail || 'Local JSON backup saved to your workspace backups folder.');
     });
   }
   async function download() {
     await action(async () => {
-      await refresh(); // Refresh an expired login before downloading the file.
-      const response = await fetch(`${getApiBaseUrl()}/desktop/backups/export/`, { credentials: 'include', headers: { Authorization: `Bearer ${localStorage.getItem('zamzam_access_token')}` } });
-      if (!response.ok) throw new Error('JSON export failed. Please sign in again and retry.');
-      const url = URL.createObjectURL(await response.blob());
-      const link = document.createElement('a'); link.href = url;
-      link.download = response.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] || 'zamzam-backup.json';
-      link.click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
-      setNotice('JSON export created. A local copy is also saved in your workspace backup folder.');
+      await refresh();
+      await triggerAuthDownload('/desktop/backups/export/', 'zamzam-backup.json');
+      setNotice('JSON exported and saved inside your local backups folder.');
     });
   }
   async function restore(event: FormEvent) {
@@ -63,7 +88,6 @@ export function DatabaseStorageBackupSection() {
     await action(async () => {
       const form = new FormData(); form.append('file', file); form.append('password', password); form.append('confirmation', confirmation);
       await apiClient.post('/desktop/backups/restore/', form);
-      // Sign out this desktop; the selected backup determines valid accounts.
       localStorage.clear(); window.location.assign('/login');
     });
   }
@@ -72,36 +96,54 @@ export function DatabaseStorageBackupSection() {
     {error && <p className="zz-error" role="alert">{error}</p>}
     {notice && <p className="zz-success" role="status">{notice}</p>}
     <section className="zz-panel">
-      <div className="zz-eyebrow">YOUR DATA, ON THIS COMPUTER</div><h2>Local database & hourly backup</h2>
-      <p>Billing and daily work use local PostgreSQL. Cloudinary stores a protected JSON copy every hour while Zamzam is running and this computer is awake. Closing the window keeps backup running in the system tray.</p>
+      <div className="zz-eyebrow">LOCAL STORAGE & AUTO BACKUP</div><h2>Local PostgreSQL &amp; Automatic File Backup</h2>
+      <p>All billing, customers, routes, and payments are stored locally on this PC. The backend automatically saves a verified JSON backup into your local workspace folder every 60 minutes while Zamzam is running.</p>
       <div className="zz-grid">
-        <div className="zz-stat"><small>Automatic upload</small><strong>{state ? (state.enabled ? 'Every 60 minutes' : 'Not enabled') : 'Loading…'}</strong></div>
-        <div className="zz-stat"><small>Last confirmed cloud backup</small><strong>{when(state?.last_success_at || null)}</strong></div>
-        <div className="zz-stat"><small>Next attempt</small><strong>{state?.enabled ? when(state.next_run_at) : 'Paused'}</strong></div>
+        <div className="zz-stat"><small>Local Auto Backup</small><strong>{state ? 'Active · Every 60 minutes' : 'Loading…'}</strong></div>
+        <div className="zz-stat"><small>Last Local Backup</small><strong>{when(state?.last_local_backup_at)}</strong></div>
+        <div className="zz-stat"><small>Saved Local Files</small><strong>{state ? `${state.local_backup_count ?? state.local_files?.length ?? 0} JSON files` : 'Loading…'}</strong></div>
       </div>
-      <div className="zz-actions"><button disabled={busy} onClick={download}>Download JSON now</button><button className="zz-secondary" disabled={busy || !state?.enabled} onClick={() => action(async () => {
-        await apiClient.post('/desktop/backups/upload/'); setNotice('Upload requested. The history below will show the result.'); await refresh();
-      })}>Back up to Cloudinary now</button></div>
-      <p><small>Offline uploads retry every 5 minutes. Missed backups are attempted when the app resumes. JSON includes database records and document references; copy the workspace media folder separately to preserve uploaded images and documents.</small></p>
+      {state?.local_backup_dir && <div className="zz-path">Folder: {state.local_backup_dir}</div>}
+      <div className="zz-actions" style={{ marginTop: '14px' }}>
+        <button disabled={busy} onClick={backupLocalNow}>Back up locally now</button>
+        <button className="zz-secondary" disabled={busy} onClick={download}>Export &amp; Download JSON</button>
+      </div>
+      <p style={{ marginTop: '10px' }}><small>Up to 168 automatic hourly JSON snapshots are kept locally in your backups folder with zero internet required.</small></p>
     </section>
-    <section className="zz-panel"><h2>Cloudinary connection</h2><p>Enter the credentials from your Cloudinary account. Your API secret is encrypted locally and never returned to this screen.</p>
-      <form className="zz-form" onSubmit={save}>
-        <div className="zz-grid"><label>Cloud name<input required value={cloud} onChange={e => setCloud(e.target.value)} autoComplete="off" /></label><label>API key<input required value={key} onChange={e => setKey(e.target.value)} autoComplete="off" /></label><label>API secret<input type="password" value={secret} onChange={e => setSecret(e.target.value)} autoComplete="new-password" placeholder={state?.has_secret ? 'Saved — leave blank to keep' : 'Enter API secret'} /></label></div>
-        <label className="zz-toggle"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />Enable hourly JSON uploads</label>
-        <div><button disabled={busy || !state}>Save backup settings</button></div>
-      </form>
-      <p><small>Cloud files are retained in your account. Local copies of the latest 168 successful uploads are retained; failed uploads and manual exports are kept. Review storage usage periodically.</small></p>
-    </section>
-    <section className="zz-panel"><h2>Backup history</h2><div className="zz-history"><table><thead><tr><th>TIME</th><th>RESULT</th><th>RECORDS</th><th>DETAIL</th></tr></thead><tbody>
-      {state?.history.map(run => <tr key={run.id}><td>{when(run.created_at)}</td><td>{run.status}</td><td>{run.record_count.toLocaleString()}</td><td>{run.message || 'Creating and uploading JSON…'}<br /><small>{run.filename}</small></td></tr>)}
-      {!state?.history.length && <tr><td colSpan={4}>No cloud backups recorded yet.</td></tr>}
+
+    <section className="zz-panel"><h2>Saved Local Backup Files</h2><div className="zz-history"><table><thead><tr><th>SAVED AT</th><th>FILENAME</th><th>SIZE</th><th>ACTION</th></tr></thead><tbody>
+      {state?.local_files?.map(item => <tr key={item.filename}><td>{when(item.created_at)}</td><td>{item.filename}</td><td>{fmtSize(item.size_bytes)}</td><td><button type="button" className="zz-secondary" style={{ padding: '5px 10px', fontSize: '12px' }} disabled={busy} onClick={() => action(() => triggerAuthDownload(`/desktop/backups/files/${encodeURIComponent(item.filename)}/`, item.filename))}>Download</button></td></tr>)}
+      {!state?.local_files?.length && <tr><td colSpan={4}>No local backup files yet. Click &ldquo;Back up locally now&rdquo; or wait for the hourly scheduler.</td></tr>}
     </tbody></table></div></section>
-    <section className="zz-panel"><h2>Restore a JSON backup</h2><p>Restore replaces the current business records. A safety copy is saved first. Use a backup from this desktop version; after restore, sign in with an owner account from that backup.</p>
+
+    <section className="zz-panel"><h2>Backup Run History</h2><div className="zz-history"><table><thead><tr><th>TIME</th><th>RESULT</th><th>RECORDS</th><th>DETAIL</th></tr></thead><tbody>
+      {state?.history.map(run => <tr key={run.id}><td>{when(run.created_at)}</td><td>{run.status}</td><td>{run.record_count.toLocaleString()}</td><td>{run.message || 'Saving JSON snapshot…'}<br /><small>{run.filename}</small></td></tr>)}
+      {!state?.history.length && <tr><td colSpan={4}>No backup runs recorded yet.</td></tr>}
+    </tbody></table></div></section>
+
+    <section className="zz-panel"><h2>Restore a JSON Backup</h2><p>Restore replaces current records safely with an automatic pre-restore local backup. Sign in with an owner account from the restored backup afterward.</p>
       <form onSubmit={restore} className="zz-form">
         <label>Backup JSON<input type="file" accept=".json,application/json" required onChange={e => setFile(e.target.files?.[0] || null)} /></label>
-        <div className="zz-grid"><label>Current owner password<input required type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label><label>Type RESTORE to replace current data<input required pattern="RESTORE" value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label></div>
-        <div><button className="zz-danger" disabled={busy || !file || confirmation !== 'RESTORE'}>Verify & restore backup</button></div>
+        <div className="zz-grid"><label>Current owner password<input required type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label><label>Type RESTORE to confirm<input required pattern="RESTORE" value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label></div>
+        <div><button className="zz-danger" disabled={busy || !file || confirmation !== 'RESTORE'}>Verify &amp; Restore Backup</button></div>
       </form>
+    </section>
+
+    <section className="zz-panel">
+      <details className="zz-details">
+        <summary>Optional Cloud Sync (Cloudinary)</summary>
+        <p style={{ marginTop: '10px' }}><small>Leave blank if you only want local backups. If configured, hourly local JSON snapshots are also uploaded to Cloudinary.</small></p>
+        <form className="zz-form" onSubmit={save}>
+          <div className="zz-grid"><label>Cloud name<input required value={cloud} onChange={e => setCloud(e.target.value)} autoComplete="off" /></label><label>API key<input required value={key} onChange={e => setKey(e.target.value)} autoComplete="off" /></label><label>API secret<input type="password" value={secret} onChange={e => setSecret(e.target.value)} autoComplete="new-password" placeholder={state?.has_secret ? 'Saved — leave blank to keep' : 'Enter API secret'} /></label></div>
+          <label className="zz-toggle"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />Also upload hourly snapshots to Cloudinary</label>
+          <div className="zz-actions">
+            <button disabled={busy || !state}>Save Cloud Settings</button>
+            {state?.enabled && <button type="button" className="zz-secondary" disabled={busy} onClick={() => action(async () => {
+              await apiClient.post('/desktop/backups/upload/'); setNotice('Cloud upload requested. Check history above.'); await refresh();
+            })}>Upload to Cloud now</button>}
+          </div>
+        </form>
+      </details>
     </section>
   </div>;
 }

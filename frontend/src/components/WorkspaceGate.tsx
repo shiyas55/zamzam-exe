@@ -45,7 +45,7 @@ export function WorkspaceGate({ children }: { children: ReactNode }) {
       <label>Confirm password<input required type="password" autoComplete="new-password" value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label>
       <label>Settings PIN<input required type="password" inputMode="numeric" pattern="[0-9]{4}" minLength={4} maxLength={4} value={pin} onChange={e => setPin(e.target.value)} /><small>Choose 4 digits to protect business settings.</small></label>
       <button disabled={busy} type="submit">{busy ? 'Creating…' : 'Create & open workspace'}</button>
-      <small>After signing in, set up hourly Cloudinary backup in Settings → Database & backup.</small>
+      <small>Automatic hourly local backups run in the background; see Settings → Database & backup.</small>
     </form>}
   </section></main>;
 }

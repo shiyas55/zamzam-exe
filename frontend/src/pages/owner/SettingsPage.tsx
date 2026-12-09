@@ -25,7 +25,6 @@ import {
   Lock,
   Key,
   Clock,
-  Sparkles,
   X,
   ShieldAlert,
   Calendar,
@@ -42,13 +41,8 @@ import {
   ZoomIn,
   ZoomOut,
   QrCode,
-  Play,
-  Power,
-  Zap,
-  Server,
-  Cpu,
 } from 'lucide-react';
-import { settingsService, BackgroundServicesStatus } from '../../services/settingsService';
+import { settingsService } from '../../services/settingsService';
 import {
   checkWhatsAppBridgeStatus,
   BridgeStatus,
@@ -188,70 +182,6 @@ export const SettingsPage: React.FC = () => {
     setBridgeUrl(reset);
     setIsEditingBridgeUrl(false);
     refreshBridgeStatus();
-  };
-
-  // Background Services & Auto-Start State
-  const [servicesStatus, setServicesStatus] = useState<BackgroundServicesStatus | null>(null);
-  const [startingServices, setStartingServices] = useState(false);
-  const [togglingAutostart, setTogglingAutostart] = useState(false);
-  const [serviceActionMessage, setServiceActionMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
-
-  const refreshServicesStatus = async () => {
-    try {
-      const res = await settingsService.getServicesStatus();
-      setServicesStatus(res);
-    } catch {
-      // Offline fallback
-    }
-  };
-
-  const handleStartServices = async (action: 'start_services' | 'start_whatsapp' = 'start_services') => {
-    setStartingServices(true);
-    setServiceActionMessage(null);
-    try {
-      await settingsService.startBackgroundServices(action);
-      setServiceActionMessage({
-        text: action === 'start_whatsapp'
-          ? 'WhatsApp Bridge started silently in background!'
-          : 'Background services (Backend + WhatsApp) started silently!',
-        type: 'success',
-      });
-      await refreshServicesStatus();
-      await refreshBridgeStatus();
-    } catch (err: any) {
-      setServiceActionMessage({
-        text: err?.response?.data?.error || err?.message || 'Failed to trigger background services.',
-        type: 'error',
-      });
-    } finally {
-      setStartingServices(false);
-      setTimeout(() => setServiceActionMessage(null), 6000);
-    }
-  };
-
-  const handleToggleAutostart = async () => {
-    if (!servicesStatus?.autostart) return;
-    const nextState = !servicesStatus.autostart.enabled;
-    setTogglingAutostart(true);
-    setServiceActionMessage(null);
-    try {
-      const res = await settingsService.toggleAutostart(nextState);
-      setServicesStatus((prev) => (prev ? { ...prev, autostart: res.autostart } : prev));
-      setServiceActionMessage({
-        text: nextState
-          ? 'Auto-Run on Boot ENABLED! Services will launch automatically when your computer powers on.'
-          : 'Auto-Run on Boot DISABLED.',
-        type: 'success',
-      });
-    } catch (err: any) {
-      setServiceActionMessage({
-        text: err?.response?.data?.error || err?.message || 'Failed to toggle auto-start.',
-        type: 'error',
-      });
-    } finally {
-      setTogglingAutostart(false);
-      setTimeout(() => setServiceActionMessage(null), 6000);
-    }
   };
 
   useEffect(() => {
@@ -1010,8 +940,9 @@ export const SettingsPage: React.FC = () => {
                             fontWeight: 800,
                             padding: '0.2rem 0.6rem',
                             borderRadius: '999px',
-                            backgroundColor: isMaintenanceMode ? '#ef4444' : '#10b981',
-                            color: '#ffffff',
+                            backgroundColor: isMaintenanceMode ? '#dc2626' : '#ffffff',
+                            color: isMaintenanceMode ? '#ffffff' : '#b91c1c',
+                            border: isMaintenanceMode ? '1px solid #b91c1c' : '1px solid #fca5a5',
                             letterSpacing: '0.04em',
                           }}>
                             {isMaintenanceMode ? 'MAINTENANCE ACTIVE' : 'LIVE / OPERATIONAL'}
@@ -1225,9 +1156,9 @@ export const SettingsPage: React.FC = () => {
                                   fontWeight: 800,
                                   padding: '0.2rem 0.6rem',
                                   borderRadius: '999px',
-                                  backgroundColor: '#ecfdf5',
-                                  color: '#047857',
-                                  border: '1px solid #a7f3d0',
+                                  backgroundColor: '#fef2f2',
+                                  color: '#b91c1c',
+                                  border: '1px solid #fca5a5',
                                   display: 'inline-flex',
                                   alignItems: 'center',
                                   gap: '4px',
@@ -1243,7 +1174,7 @@ export const SettingsPage: React.FC = () => {
                                 fontWeight: 800,
                                 padding: '0.2rem 0.6rem',
                                 borderRadius: '999px',
-                                backgroundColor: (!isFeatureLocked && isWhatsappEnabled) ? '#16a34a' : '#94a3b8',
+                                backgroundColor: (!isFeatureLocked && isWhatsappEnabled) ? '#dc2626' : '#94a3b8',
                                 color: '#ffffff',
                                 letterSpacing: '0.04em',
                               }}>
@@ -1273,7 +1204,7 @@ export const SettingsPage: React.FC = () => {
                               width: 58,
                               height: 32,
                               borderRadius: 16,
-                              backgroundColor: (!isFeatureLocked && isWhatsappEnabled) ? '#16a34a' : '#cbd5e1',
+                              backgroundColor: (!isFeatureLocked && isWhatsappEnabled) ? '#dc2626' : '#cbd5e1',
                               border: 'none',
                               cursor: !isOwner ? 'not-allowed' : 'pointer',
                               position: 'relative',
@@ -1363,7 +1294,7 @@ export const SettingsPage: React.FC = () => {
                               fontSize: '0.8rem',
                               fontWeight: 700,
                               borderRadius: '7px',
-                              background: isFeatureLocked ? '#dc2626' : '#059669',
+                              background: '#dc2626',
                               color: '#ffffff',
                               border: 'none',
                               cursor: 'pointer',
@@ -1406,12 +1337,12 @@ export const SettingsPage: React.FC = () => {
 
                 <section className="zz-panel">
                   <h3>Desktop services</h3>
-                  <p>Zamzam starts its local database and backup service automatically. Closing the window keeps them running in the system tray.</p>
-                  <p>Use the Zamzam tray menu to open your workspace folder, enable “Start at Windows sign-in”, or quit the app.</p>
-                  <p>Configure hourly Cloudinary JSON backups in the Database & backup tab.</p>
+                  <p>Zamzam starts its local database, automatic local file backup, and WhatsApp bridge on startup. Closing the window keeps them running in the system tray.</p>
+                  <p>Use the Zamzam system tray menu to open your workspace folder, toggle &ldquo;Start at Windows sign-in&rdquo;, or quit the app.</p>
+                  <p>View or download your automatic hourly local JSON backups anytime in the Database &amp; backup tab.</p>
                 </section>
 
-                {/* 2b. WhatsApp Laptop Bridge (Free Auto-Send PDF/Image Bills) */}
+                {/* 2b. WhatsApp Laptop Bridge (Built-in Auto-Send PDF/Image Bills) */}
                 <div
                   style={{
                     padding: '1.35rem',
@@ -1438,10 +1369,9 @@ export const SettingsPage: React.FC = () => {
                           width: 48,
                           height: 48,
                           borderRadius: '12px',
-                          backgroundColor: bridgeStatus?.connected
-                            ? 'rgba(34, 197, 94, 0.15)'
-                            : 'rgba(234, 179, 8, 0.15)',
-                          color: bridgeStatus?.connected ? '#16a34a' : '#ca8a04',
+                          backgroundColor: '#fef2f2',
+                          color: '#dc2626',
+                          border: '1px solid #fecaca',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -1451,9 +1381,9 @@ export const SettingsPage: React.FC = () => {
                         <MessageCircle size={24} />
                       </div>
                       <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
                           <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>
-                            WhatsApp Laptop Bridge (Free PDF / Image Auto-Send)
+                            WhatsApp Bridge (Built-in PDF &amp; Image Sender)
                           </h4>
                           <span
                             style={{
@@ -1461,8 +1391,9 @@ export const SettingsPage: React.FC = () => {
                               fontWeight: 700,
                               padding: '2px 8px',
                               borderRadius: '12px',
-                              backgroundColor: bridgeStatus?.connected ? '#dcfce7' : '#fef9c3',
-                              color: bridgeStatus?.connected ? '#15803d' : '#854d0e',
+                              backgroundColor: bridgeStatus?.connected ? '#dc2626' : '#fef2f2',
+                              color: bridgeStatus?.connected ? '#ffffff' : '#b91c1c',
+                              border: '1px solid #fca5a5',
                               display: 'inline-flex',
                               alignItems: 'center',
                               gap: '0.3rem',
@@ -1473,48 +1404,23 @@ export const SettingsPage: React.FC = () => {
                                 width: 6,
                                 height: 6,
                                 borderRadius: '50%',
-                                backgroundColor: bridgeStatus?.connected ? '#22c55e' : '#eab308',
+                                backgroundColor: bridgeStatus?.connected ? '#ffffff' : '#dc2626',
                               }}
                             />
                             {bridgeStatus?.connected
                               ? `Linked & Active (${bridgeStatus.info?.phone || 'Ready'})`
                               : bridgeStatus?.hasQr
                               ? 'Scan QR to Link'
-                              : 'Service Offline'}
+                              : 'Starting Bridge'}
                           </span>
                         </div>
                         <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                          Sends real PDF and Image invoices directly into customer WhatsApp chats without Meta API fees.
+                          Sends PDF and Image bills directly from Zamzam Foods into customer WhatsApp chats locally.
                         </p>
                       </div>
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-                      {!bridgeStatus?.connected && (
-                        <button
-                          type="button"
-                          disabled={startingServices}
-                          onClick={() => handleStartServices('start_whatsapp')}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.4rem',
-                            padding: '0.45rem 0.85rem',
-                            fontSize: '0.82rem',
-                            fontWeight: 700,
-                            borderRadius: '8px',
-                            backgroundColor: '#dc2626',
-                            color: '#ffffff',
-                            border: 'none',
-                            cursor: startingServices ? 'wait' : 'pointer',
-                            boxShadow: '0 2px 6px rgba(220, 38, 38, 0.2)',
-                          }}
-                        >
-                          <Zap size={14} className={startingServices ? 'animate-spin' : ''} />
-                          <span>{startingServices ? 'Starting...' : '⚡ Run Bridge in Background'}</span>
-                        </button>
-                      )}
-
                       <button
                         type="button"
                         onClick={() => window.open(getWhatsAppBridgeQrUrl(), '_blank')}
@@ -1522,11 +1428,11 @@ export const SettingsPage: React.FC = () => {
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '0.4rem',
-                          padding: '0.45rem 0.85rem',
+                          padding: '0.45rem 0.9rem',
                           fontSize: '0.82rem',
                           fontWeight: 700,
                           borderRadius: '8px',
-                          backgroundColor: '#16a34a',
+                          backgroundColor: '#dc2626',
                           color: '#ffffff',
                           border: 'none',
                           cursor: 'pointer',
@@ -1548,9 +1454,9 @@ export const SettingsPage: React.FC = () => {
                           fontSize: '0.82rem',
                           fontWeight: 600,
                           borderRadius: '8px',
-                          backgroundColor: 'var(--bg-card)',
-                          color: 'var(--text-main)',
-                          border: '1px solid var(--border)',
+                          backgroundColor: '#ffffff',
+                          color: '#b91c1c',
+                          border: '1px solid #fca5a5',
                           cursor: checkingBridge ? 'wait' : 'pointer',
                         }}
                       >
@@ -1590,7 +1496,7 @@ export const SettingsPage: React.FC = () => {
                           style={{
                             background: 'none',
                             border: 'none',
-                            color: '#2563eb',
+                            color: '#dc2626',
                             fontWeight: 600,
                             cursor: 'pointer',
                             fontSize: '0.78rem',
@@ -1629,7 +1535,7 @@ export const SettingsPage: React.FC = () => {
                             fontSize: '0.78rem',
                             fontWeight: 700,
                             borderRadius: '6px',
-                            backgroundColor: '#2563eb',
+                            backgroundColor: '#dc2626',
                             color: '#fff',
                             border: 'none',
                             cursor: 'pointer',
@@ -1676,7 +1582,7 @@ export const SettingsPage: React.FC = () => {
                       style={{
                         background: 'none',
                         border: 'none',
-                        color: '#2563eb',
+                        color: '#dc2626',
                         fontWeight: 700,
                         cursor: 'pointer',
                         padding: 0,
@@ -1693,34 +1599,21 @@ export const SettingsPage: React.FC = () => {
                       style={{
                         padding: '0.75rem 1rem',
                         borderRadius: '8px',
-                        backgroundColor: 'rgba(234, 179, 8, 0.08)',
-                        border: '1px solid rgba(234, 179, 8, 0.3)',
+                        backgroundColor: '#fef2f2',
+                        border: '1px solid #fecaca',
                         fontSize: '0.8rem',
-                        color: 'var(--text-main)',
+                        color: '#0f172a',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: '0.4rem',
+                        gap: '0.35rem',
                       }}
                     >
-                      {window.electron?.isElectron ? (
-                        <>
-                          <div>
-                            💡 <b>Built-in WhatsApp Bridge:</b> Runs automatically inside Zamzam Foods on port 3005 (uses Microsoft Edge or Google Chrome). Click <b>Link WhatsApp (Scan QR)</b> or <b>Refresh Status</b> after a few seconds.
-                          </div>
-                          <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem', lineHeight: '1.4' }}>
-                            🌐 <b>First-time link:</b> Scan the QR code from <b>WhatsApp &rarr; Linked Devices</b> on your phone. Your session is saved locally across restarts.
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div>
-                            💡 <b>On Main Server PC:</b> Run <code>start_whatsapp_bridge.bat</code> (Windows) or <code>./start_whatsapp_bridge_mac.sh</code> (Mac) to start the bridge.
-                          </div>
-                          <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem', lineHeight: '1.4' }}>
-                            🌐 <b>On Client PC:</b> The WhatsApp Bridge runs on the main Server PC. Ensure the Server PC has <code>start_whatsapp_bridge.bat</code> active, port 3005 is allowed in Windows Firewall, and the Bridge URL above points to the Server PC's IP address.
-                          </div>
-                        </>
-                      )}
+                      <div>
+                        <b>Built-in WhatsApp Bridge:</b> Runs automatically inside Zamzam Foods on port 3005. Click <b>Link WhatsApp (Scan QR)</b> or <b>Refresh Status</b> after a few seconds.
+                      </div>
+                      <div style={{ color: '#64748b', fontSize: '0.78rem', lineHeight: '1.4' }}>
+                        Scan the QR code from <b>WhatsApp &rarr; Linked Devices</b> on your phone. Your session is saved locally across restarts.
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1742,8 +1635,8 @@ export const SettingsPage: React.FC = () => {
                       width: 46,
                       height: 46,
                       borderRadius: '12px',
-                      backgroundColor: isSelfOrderEnabled ? 'rgba(59, 130, 246, 0.15)' : 'rgba(148, 163, 175, 0.15)',
-                      color: isSelfOrderEnabled ? '#2563eb' : '#64748b',
+                      backgroundColor: isSelfOrderEnabled ? '#fef2f2' : 'rgba(148, 163, 175, 0.15)',
+                      color: isSelfOrderEnabled ? '#dc2626' : '#64748b',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -1761,7 +1654,7 @@ export const SettingsPage: React.FC = () => {
                           fontWeight: 800,
                           padding: '0.2rem 0.6rem',
                           borderRadius: '999px',
-                          backgroundColor: isSelfOrderEnabled ? '#2563eb' : '#94a3b8',
+                          backgroundColor: isSelfOrderEnabled ? '#dc2626' : '#94a3b8',
                           color: '#ffffff',
                           letterSpacing: '0.04em',
                         }}>
@@ -1783,7 +1676,7 @@ export const SettingsPage: React.FC = () => {
                       width: 58,
                       height: 32,
                       borderRadius: 16,
-                      backgroundColor: isSelfOrderEnabled ? '#2563eb' : '#cbd5e1',
+                      backgroundColor: isSelfOrderEnabled ? '#dc2626' : '#cbd5e1',
                       border: 'none',
                       cursor: isOwner ? 'pointer' : 'not-allowed',
                       position: 'relative',
@@ -1823,8 +1716,8 @@ export const SettingsPage: React.FC = () => {
                       width: 46,
                       height: 46,
                       borderRadius: '12px',
-                      backgroundColor: isOrderDiscountEnabled ? 'rgba(16, 185, 129, 0.15)' : 'rgba(148, 163, 175, 0.15)',
-                      color: isOrderDiscountEnabled ? '#10b981' : '#64748b',
+                      backgroundColor: isOrderDiscountEnabled ? '#fef2f2' : 'rgba(148, 163, 175, 0.15)',
+                      color: isOrderDiscountEnabled ? '#dc2626' : '#64748b',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -1842,7 +1735,7 @@ export const SettingsPage: React.FC = () => {
                           fontWeight: 800,
                           padding: '0.2rem 0.6rem',
                           borderRadius: '999px',
-                          backgroundColor: isOrderDiscountEnabled ? '#10b981' : '#94a3b8',
+                          backgroundColor: isOrderDiscountEnabled ? '#dc2626' : '#94a3b8',
                           color: '#ffffff',
                           letterSpacing: '0.04em',
                         }}>
@@ -1864,7 +1757,7 @@ export const SettingsPage: React.FC = () => {
                       width: 58,
                       height: 32,
                       borderRadius: 16,
-                      backgroundColor: isOrderDiscountEnabled ? '#10b981' : '#cbd5e1',
+                      backgroundColor: isOrderDiscountEnabled ? '#dc2626' : '#cbd5e1',
                       border: 'none',
                       cursor: isOwner ? 'pointer' : 'not-allowed',
                       position: 'relative',
@@ -1895,7 +1788,7 @@ export const SettingsPage: React.FC = () => {
                   padding: '1.35rem',
                   borderRadius: '14px',
                   backgroundColor: 'var(--bg-main)',
-                  border: `1.5px solid ${isDriverModuleEnabled ? 'rgba(37, 99, 235, 0.3)' : 'var(--border)'}`,
+                  border: `1.5px solid ${isDriverModuleEnabled ? '#fca5a5' : 'var(--border)'}`,
                   flexWrap: 'wrap',
                   gap: '1rem',
                   transition: 'all 0.2s ease',
@@ -1905,8 +1798,8 @@ export const SettingsPage: React.FC = () => {
                       width: 46,
                       height: 46,
                       borderRadius: '12px',
-                      backgroundColor: isDriverModuleEnabled ? 'rgba(37, 99, 235, 0.15)' : 'rgba(148, 163, 175, 0.15)',
-                      color: isDriverModuleEnabled ? '#2563eb' : '#64748b',
+                      backgroundColor: isDriverModuleEnabled ? '#fef2f2' : 'rgba(148, 163, 175, 0.15)',
+                      color: isDriverModuleEnabled ? '#dc2626' : '#64748b',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -1924,7 +1817,7 @@ export const SettingsPage: React.FC = () => {
                           fontWeight: 800,
                           padding: '0.2rem 0.6rem',
                           borderRadius: '999px',
-                          backgroundColor: isDriverModuleEnabled ? '#2563eb' : '#94a3b8',
+                          backgroundColor: isDriverModuleEnabled ? '#dc2626' : '#94a3b8',
                           color: '#ffffff',
                           letterSpacing: '0.04em',
                         }}>
@@ -1946,7 +1839,7 @@ export const SettingsPage: React.FC = () => {
                       width: 58,
                       height: 32,
                       borderRadius: 16,
-                      backgroundColor: isDriverModuleEnabled ? '#2563eb' : '#cbd5e1',
+                      backgroundColor: isDriverModuleEnabled ? '#dc2626' : '#cbd5e1',
                       border: 'none',
                       cursor: isOwner ? 'pointer' : 'not-allowed',
                       position: 'relative',
@@ -1973,8 +1866,8 @@ export const SettingsPage: React.FC = () => {
                 <div style={{
                   padding: '1.35rem',
                   borderRadius: '14px',
-                  backgroundColor: 'rgba(245, 158, 11, 0.05)',
-                  border: '1.5px solid #f59e0b',
+                  backgroundColor: '#fef2f2',
+                  border: '1.5px solid #fecaca',
                   transition: 'all 0.2s ease',
                 }}>
                   <div style={{
@@ -1989,8 +1882,9 @@ export const SettingsPage: React.FC = () => {
                         width: 44,
                         height: 44,
                         borderRadius: '12px',
-                        backgroundColor: '#fef3c7',
-                        color: '#b45309',
+                        backgroundColor: '#ffffff',
+                        border: '1px solid #fca5a5',
+                        color: '#dc2626',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -2008,9 +1902,9 @@ export const SettingsPage: React.FC = () => {
                             fontWeight: 800,
                             padding: '0.15rem 0.5rem',
                             borderRadius: '6px',
-                            background: '#fef3c7',
-                            color: '#92400e',
-                            border: '1px solid #fde68a',
+                            background: '#ffffff',
+                            color: '#b91c1c',
+                            border: '1px solid #fca5a5',
                             fontFamily: 'monospace',
                             letterSpacing: '0.1em',
                           }}>
@@ -2104,8 +1998,8 @@ export const SettingsPage: React.FC = () => {
                     width: 32,
                     height: 32,
                     borderRadius: '8px',
-                    backgroundColor: 'rgba(37, 99, 235, 0.1)',
-                    color: '#2563eb',
+                    backgroundColor: '#fef2f2',
+                    color: '#dc2626',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -2120,9 +2014,9 @@ export const SettingsPage: React.FC = () => {
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                   <span style={{
-                    background: '#eff6ff',
-                    color: '#1d4ed8',
-                    border: '1px solid #bfdbfe',
+                    background: '#fef2f2',
+                    color: '#b91c1c',
+                    border: '1px solid #fca5a5',
                     borderRadius: '6px',
                     padding: '0.2rem 0.6rem',
                     fontSize: '0.75rem',

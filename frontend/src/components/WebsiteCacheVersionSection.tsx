@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   Globe,
-  Sparkles,
   Zap,
   Trash2,
   Server,
@@ -316,7 +315,7 @@ export const WebsiteCacheVersionSection: React.FC = () => {
             {feedback.type === 'success' ? (
               <CheckCircle2 size={18} />
             ) : feedback.type === 'info' ? (
-              <Sparkles size={18} />
+              <RefreshCw size={18} />
             ) : (
               <AlertTriangle size={18} />
             )}
@@ -463,7 +462,7 @@ export const WebsiteCacheVersionSection: React.FC = () => {
               gap: '0.5rem',
             }}
           >
-            <Sparkles size={16} style={{ color: '#9333ea', flexShrink: 0 }} />
+            <CheckCircle2 size={16} style={{ color: '#dc2626', flexShrink: 0 }} />
             <span><strong>Latest Release Features:</strong> {versionData.releaseNotes}</span>
           </div>
         )}
@@ -474,13 +473,13 @@ export const WebsiteCacheVersionSection: React.FC = () => {
             marginTop: '1rem',
             padding: '1.25rem',
             borderRadius: '12px',
-            background: '#f0fdf4',
-            border: '1px solid #bbf7d0',
+            background: '#fef2f2',
+            border: '1px solid #fecaca',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
-            <Sparkles size={18} color="#16a34a" />
-            <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: '#166534' }}>
+            <CheckCircle2 size={18} color="#dc2626" />
+            <h4 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: '#991b1b' }}>
               How to Fix Stale Cache Issues on Any Device
             </h4>
           </div>

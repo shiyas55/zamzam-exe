@@ -5,7 +5,7 @@ import logging
 import os
 import threading
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from pathlib import Path
 
 import cloudinary.uploader
@@ -70,10 +70,29 @@ def snapshot():
         }
 
 
-def save_local_snapshot():
-    payload = snapshot()
+def local_backups_dir():
     root = Path(settings.DESKTOP_DATA_DIR) / "backups"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return root
+
+
+def list_local_backups(limit=30):
+    root = local_backups_dir()
+    files = sorted(root.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    items = []
+    for path in files[:limit]:
+        stat = path.stat()
+        items.append({
+            "filename": path.name,
+            "size_bytes": stat.st_size,
+            "created_at": datetime.fromtimestamp(stat.st_mtime, tz=dt_timezone.utc).isoformat(),
+        })
+    return items, len(files)
+
+
+def save_local_snapshot():
+    payload = snapshot()
+    root = local_backups_dir()
     name = f"zamzam_{timezone.now():%Y%m%dT%H%M%S}_{uuid.uuid4().hex[:8]}.json"
     target = root / name
     temporary = target.with_suffix(".partial")
@@ -88,6 +107,38 @@ def save_local_snapshot():
     finally:
         temporary.unlink(missing_ok=True)
     return target, payload, hashlib.sha256(content).hexdigest()
+
+
+def run_local_auto_backup(*, scheduled=False, now=None):
+    """Persist automatic hourly JSON snapshots locally without needing cloud credentials."""
+    if not backup_gate.acquire(blocking=False):
+        return None
+    try:
+        now = now or timezone.now()
+        root = local_backups_dir()
+        if scheduled:
+            files = sorted(root.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+            if files:
+                newest_at = datetime.fromtimestamp(files[0].stat().st_mtime, tz=dt_timezone.utc)
+                if (now - newest_at) < timedelta(hours=1):
+                    return None
+        path, payload, checksum = save_local_snapshot()
+        run = BackupRun.objects.create(
+            status="SUCCESS",
+            filename=path.name,
+            sha256=checksum,
+            size_bytes=path.stat().st_size,
+            record_count=payload["record_count"],
+            completed_at=timezone.now(),
+            message="Local automatic JSON backup saved." if scheduled else "Local JSON backup saved on demand.",
+        )
+        # Retain latest 168 hourly local JSON snapshots automatically.
+        all_files = sorted(root.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for stale in all_files[168:]:
+            stale.unlink(missing_ok=True)
+        return run
+    finally:
+        backup_gate.release()
 
 
 def run_backup(*, scheduled=False, now=None):
@@ -150,6 +201,7 @@ def worker(stop):
         try:
             close_old_connections()
             if apps.get_model("accounts.User").objects.exists():
+                run_local_auto_backup(scheduled=True)
                 run_backup(scheduled=True)
         except Exception as exc:
             log.warning("Backup scheduler retry (%s)", type(exc).__name__)

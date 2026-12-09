@@ -7,7 +7,6 @@ import { routeService } from '../../services/routeService';
 import { paymentService } from '../../services/paymentService';
 import { reportService } from '../../services/reportService';
 import { creditService } from '../../services/creditService';
-import { databaseService } from '../../services/databaseService';
 import { Customer, Product, Route, Driver, Order, Payment } from '../../types';
 import { formatCurrency } from '../../utils/formatters';
 import {
@@ -37,7 +36,6 @@ import {
   Columns3,
   Table,
   Zap,
-  Sparkles,
   Copy,
   Clock,
   Phone,
@@ -288,24 +286,6 @@ export const CreateOrderPage: React.FC = () => {
   const [editCustError, setEditCustError] = useState<string | null>(null);
   const [editCustSubmitting, setEditCustSubmitting] = useState(false);
   const [editCustProductPrices, setEditCustProductPrices] = useState<Record<string, string>>({});
-  const [isSendingTelegramBackup, setIsSendingTelegramBackup] = useState<boolean>(false);
-
-  const handleSendTelegramBackupNow = async () => {
-    try {
-      setIsSendingTelegramBackup(true);
-      const res = await databaseService.sendTelegramBackup('MANUAL', `Wholesale Fast Entry Snapshot (${orderDate})`);
-      if (res.success) {
-        setSuccessBanner(`✈️ Telegram Backup: ${res.filename || 'JSON snapshot'} sent to Telegram channel!`);
-        setTimeout(() => setSuccessBanner(null), 4000);
-      } else {
-        setError(res.message || 'Telegram backup failed. Check Bot Token in Settings.');
-      }
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to send backup to Telegram. Verify Bot Token in Settings.');
-    } finally {
-      setIsSendingTelegramBackup(false);
-    }
-  };
 
   // Time format helper functions
   const formatOrderTime = (isoString?: string): string => {
@@ -1987,16 +1967,6 @@ export const CreateOrderPage: React.FC = () => {
 
       setSuccessBanner(`Saved order for ${row.customerName} successfully!`);
       setTimeout(() => setSuccessBanner(null), 3500);
-
-      // Trigger Telegram Cloud Backup if enabled (asynchronous background notification)
-      databaseService
-        .sendTelegramBackup('BILL_SAVE', `Saved order for ${row.customerName} on ${orderDate}`)
-        .then((res) => {
-          if (res?.success) {
-            console.log('✅ Telegram Cloud Backup:', res.filename);
-          }
-        })
-        .catch(() => {});
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Order creation failed';
       setError(`Failed to save order for ${row.customerName || 'shop'}: ${msg}`);
@@ -2965,39 +2935,6 @@ export const CreateOrderPage: React.FC = () => {
     }
   };
 
-  // Clear all database orders & operational data for current date
-  const handleClearDatabaseForDate = async () => {
-    const pin = window.prompt(
-      `⚠️ PERMANENT DATABASE DATE CLEAR for "${orderDate}"\n\n` +
-      `This will permanently delete all orders, deliveries, customer payments, and expenses for ${orderDate} from the database.\n\n` +
-      `Customer balances will be automatically recalibrated.\n\n` +
-      `Enter 4-digit Security PIN (default: 7667) to confirm:`
-    );
-
-    if (pin === null) return; // User cancelled
-
-    if (pin.trim().length !== 4) {
-      alert('Please enter a valid 4-digit security PIN (default: 7667).');
-      return;
-    }
-
-    try {
-      setLoading(true);
-      const res = await databaseService.clearDateData({
-        date: orderDate,
-        pin: pin.trim(),
-      });
-      draftOrderStorage.clearAllChromeStorage();
-      setSuccessBanner(`✓ ${res.message} (${res.total_deleted} records deleted)`);
-      setTimeout(() => setSuccessBanner(null), 5000);
-      await loadOrdersForDate(orderDate, customers, drivers, false, true);
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Failed to clear date data from database.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   // Auto-Fill from Previous Orders (Smart 1-Click Historic Auto Data Entry)
   const handleAutoFillPreviousOrders = async () => {
     try {
@@ -3405,18 +3342,6 @@ export const CreateOrderPage: React.FC = () => {
         }`
       );
 
-      // Automatically send full database backup JSON to Telegram (asynchronous background notification)
-      databaseService
-        .sendTelegramBackup('BILL_SAVE', `Saved ${successCount} wholesale order(s) for ${orderDate}`)
-        .then((res) => {
-          if (res?.success) {
-            console.log('✅ Telegram Cloud Backup: Sent backup JSON to Telegram', res.filename);
-          }
-        })
-        .catch((tgErr) => {
-          console.warn('Telegram backup auto-trigger:', tgErr?.message || tgErr);
-        });
-
       // Automatically open Bulk WhatsApp modal so user can dispatch PDF or Image bills to all customers
       setIsBulkWhatsAppModalOpen(true);
     }
@@ -3786,48 +3711,21 @@ export const CreateOrderPage: React.FC = () => {
               padding: '0 0.75rem',
               fontWeight: 800,
               fontSize: '0.78rem',
-              background: '#2563eb',
-              color: '#ffffff',
-              border: 'none',
+              background: '#ffffff',
+              color: '#b91c1c',
+              border: '1px solid #fca5a5',
               borderRadius: '6px',
               display: 'inline-flex',
               alignItems: 'center',
               gap: '0.35rem',
               cursor: 'pointer',
-              boxShadow: '0 1px 3px rgba(37, 99, 235, 0.35)',
+              boxShadow: '0 1px 2px rgba(185, 28, 28, 0.1)',
               transition: 'all 0.15s ease',
             }}
             title="Print A4 Route Delivery Sheet, Blank Order Sheet, or Route Collection Sheet (PDF / Print)"
           >
             <Printer size={14} />
             <span>Print Sheet</span>
-          </button>
-
-          {/* Send Full Backup to Telegram Cloud Button */}
-          <button
-            type="button"
-            onClick={handleSendTelegramBackupNow}
-            disabled={isSendingTelegramBackup}
-            style={{
-              height: '28px',
-              padding: '0 0.65rem',
-              fontWeight: 800,
-              fontSize: '0.76rem',
-              background: '#0284c7',
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: '6px',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-              cursor: isSendingTelegramBackup ? 'wait' : 'pointer',
-              opacity: isSendingTelegramBackup ? 0.7 : 1,
-              boxShadow: '0 1px 3px rgba(2, 132, 199, 0.35)',
-            }}
-            title="Send complete database backup JSON to your Telegram Channel/Chat immediately"
-          >
-            <Send size={13} />
-            <span>{isSendingTelegramBackup ? 'Sending...' : '✈️ Telegram Backup'}</span>
           </button>
         </div>
       </div>
@@ -6521,29 +6419,6 @@ export const CreateOrderPage: React.FC = () => {
 
             <button
               type="button"
-              onClick={handleClearDatabaseForDate}
-              style={{
-                height: '26px',
-                padding: '0 0.5rem',
-                fontSize: '0.72rem',
-                fontWeight: 700,
-                color: '#991b1b',
-                background: '#fff1f2',
-                border: '1px solid #fecaca',
-                borderRadius: '6px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.3rem',
-                cursor: 'pointer',
-              }}
-              title={`Permanently clear database orders and payments for ${orderDate}`}
-            >
-              <Trash2 size={11} color="#dc2626" />
-              <span>Clear Date in DB</span>
-            </button>
-
-            <button
-              type="button"
               onClick={handleSubmitAllOrders}
               disabled={isSubmittingAll || pendingOrdersCount === 0}
               style={{
@@ -6768,7 +6643,7 @@ export const CreateOrderPage: React.FC = () => {
               }}
             >
               <div style={{ fontWeight: 800, fontSize: '0.92rem', color: 'var(--text-primary)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                <Sparkles size={15} color="var(--primary)" />
+                <Plus size={15} color="var(--primary)" />
                 <span>Bulk Set Preset Quantities</span>
               </div>
               

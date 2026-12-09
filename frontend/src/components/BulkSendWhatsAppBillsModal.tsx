@@ -250,7 +250,7 @@ export const BulkSendWhatsAppBillsModal: React.FC<BulkSendWhatsAppBillsModalProp
         if (isAntiBanSafeMode && (i + 1) % 25 === 0) {
           for (let s = 15; s > 0; s--) {
             if (shouldStopRef.current) break;
-            setSafetyStatusMessage(`☕ Safety cooldown: pausing ${s}s after 25 sends...`);
+            setSafetyStatusMessage(`Safety cooldown: pausing ${s}s after 25 sends...`);
             await sleep(1000);
           }
           setSafetyStatusMessage(null);
@@ -258,7 +258,7 @@ export const BulkSendWhatsAppBillsModal: React.FC<BulkSendWhatsAppBillsModalProp
           // Human-like randomized jitter delay (3.2s to 5.5s) in Safe Mode, or 1.8s in Fast Mode
           const delay = isAntiBanSafeMode ? Math.floor(3200 + Math.random() * 2300) : 1800;
           if (isAntiBanSafeMode) {
-            setSafetyStatusMessage(`🛡️ Anti-ban delay (${(delay / 1000).toFixed(1)}s)...`);
+            setSafetyStatusMessage(`Anti-ban delay (${(delay / 1000).toFixed(1)}s)...`);
           }
           await sleep(delay);
           setSafetyStatusMessage(null);
@@ -466,7 +466,7 @@ export const BulkSendWhatsAppBillsModal: React.FC<BulkSendWhatsAppBillsModalProp
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                background: 'linear-gradient(135deg, #15803d 0%, #166534 100%)',
+                background: 'linear-gradient(135deg, #dc2626 0%, #b91c1c 100%)',
                 color: '#ffffff',
               }}
             >
@@ -614,9 +614,9 @@ export const BulkSendWhatsAppBillsModal: React.FC<BulkSendWhatsAppBillsModalProp
                 borderRadius: '6px',
                 fontSize: '0.78rem',
                 fontWeight: 700,
-                border: isAntiBanSafeMode ? '2px solid #059669' : '1px solid var(--border, #cbd5e1)',
-                backgroundColor: isAntiBanSafeMode ? '#ecfdf5' : 'transparent',
-                color: isAntiBanSafeMode ? '#065f46' : 'var(--text-muted, #64748b)',
+                border: isAntiBanSafeMode ? '2px solid #dc2626' : '1px solid var(--border, #cbd5e1)',
+                backgroundColor: isAntiBanSafeMode ? '#fef2f2' : 'transparent',
+                color: isAntiBanSafeMode ? '#b91c1c' : 'var(--text-muted, #64748b)',
                 cursor: isSending ? 'not-allowed' : 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -629,8 +629,8 @@ export const BulkSendWhatsAppBillsModal: React.FC<BulkSendWhatsAppBillsModalProp
                   : 'Fast Mode: 1.8s fixed delay (use only for small batches)'
               }
             >
-              <ShieldCheck size={14} color={isAntiBanSafeMode ? '#059669' : '#94a3b8'} />
-              <span>{isAntiBanSafeMode ? '🛡️ Safe Anti-Ban (3-5s)' : '⚡ Fast Mode (1.8s)'}</span>
+              <ShieldCheck size={14} color={isAntiBanSafeMode ? '#dc2626' : '#94a3b8'} />
+              <span>{isAntiBanSafeMode ? 'Safe Anti-Ban (3-5s)' : 'Fast Mode (1.8s)'}</span>
             </button>
 
             <span
@@ -639,8 +639,8 @@ export const BulkSendWhatsAppBillsModal: React.FC<BulkSendWhatsAppBillsModalProp
                 fontWeight: 700,
                 padding: '3px 10px',
                 borderRadius: '12px',
-                backgroundColor: bridgeStatus?.connected ? '#dcfce7' : '#fee2e2',
-                color: bridgeStatus?.connected ? '#15803d' : '#b91c1c',
+                backgroundColor: bridgeStatus?.connected ? '#dc2626' : '#fef2f2',
+                color: bridgeStatus?.connected ? '#ffffff' : '#b91c1c',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '0.35rem',
@@ -785,7 +785,7 @@ export const BulkSendWhatsAppBillsModal: React.FC<BulkSendWhatsAppBillsModalProp
                 style={{
                   width: `${progressPercent}%`,
                   height: '100%',
-                  background: 'linear-gradient(90deg, #22c55e 0%, #16a34a 100%)',
+                  background: 'linear-gradient(90deg, #dc2626 0%, #b91c1c 100%)',
                   borderRadius: '6px',
                   transition: 'width 0.4s ease',
                 }}

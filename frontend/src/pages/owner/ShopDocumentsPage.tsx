@@ -358,12 +358,12 @@ export const ShopDocumentsPage: React.FC = () => {
               width: 50,
               height: 50,
               borderRadius: '14px',
-              background: 'linear-gradient(135deg, #16a34a 0%, #059669 100%)',
+              background: 'linear-gradient(135deg, #dc2626 0%, #b91c1c 100%)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               color: '#fff',
-              boxShadow: '0 6px 18px rgba(22, 163, 74, 0.35)',
+              boxShadow: '0 6px 18px rgba(220, 38, 38, 0.28)',
             }}
           >
             <ShieldCheck size={28} />
@@ -381,9 +381,9 @@ export const ShopDocumentsPage: React.FC = () => {
                   letterSpacing: '0.5px',
                   padding: '3px 9px',
                   borderRadius: '999px',
-                  background: '#dcfce7',
-                  color: '#15803d',
-                  border: '1px solid #bbf7d0',
+                  background: '#fef2f2',
+                  color: '#b91c1c',
+                  border: '1px solid #fca5a5',
                 }}
               >
                 Only My Shop Documents — Zamzam Foods
@@ -419,8 +419,8 @@ export const ShopDocumentsPage: React.FC = () => {
                 height: '38px',
                 padding: '0 1.25rem',
                 fontWeight: 700,
-                background: 'linear-gradient(135deg, #16a34a 0%, #059669 100%)',
-                boxShadow: '0 4px 12px rgba(22, 163, 74, 0.35)',
+                background: 'linear-gradient(135deg, #dc2626 0%, #b91c1c 100%)',
+                boxShadow: '0 4px 12px rgba(220, 38, 38, 0.28)',
                 border: 'none',
               }}
             >
@@ -593,11 +593,11 @@ export const ShopDocumentsPage: React.FC = () => {
               width: 72,
               height: 72,
               borderRadius: '50%',
-              background: 'linear-gradient(135deg, #dcfce7, #d1fae5)',
+              background: '#fef2f2',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: '#16a34a',
+              color: '#dc2626',
             }}
           >
             <ShieldCheck size={36} />
@@ -622,9 +622,9 @@ export const ShopDocumentsPage: React.FC = () => {
                 alignItems: 'center',
                 gap: '0.5rem',
                 marginTop: '0.5rem',
-                background: 'linear-gradient(135deg, #16a34a 0%, #059669 100%)',
+                background: 'linear-gradient(135deg, #dc2626 0%, #b91c1c 100%)',
                 border: 'none',
-                boxShadow: '0 4px 12px rgba(22, 163, 74, 0.3)',
+                boxShadow: '0 4px 12px rgba(220, 38, 38, 0.28)',
               }}
             >
               <UploadCloud size={16} />

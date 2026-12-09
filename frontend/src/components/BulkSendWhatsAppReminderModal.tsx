@@ -294,7 +294,7 @@ export const BulkSendWhatsAppReminderModal: React.FC<BulkSendWhatsAppReminderMod
         if (isAntiBanSafeMode && (i + 1) % 25 === 0) {
           for (let s = 15; s > 0; s--) {
             if (shouldStopRef.current) break;
-            setSafetyStatusMessage(`☕ Safety cooldown: pausing ${s}s after 25 sends...`);
+            setSafetyStatusMessage(`Safety cooldown: pausing ${s}s after 25 sends...`);
             await sleep(1000);
           }
           setSafetyStatusMessage(null);
@@ -302,7 +302,7 @@ export const BulkSendWhatsAppReminderModal: React.FC<BulkSendWhatsAppReminderMod
           // Human-like randomized jitter delay (3.2s to 5.5s) in Safe Mode, or 1.5s in Fast Mode
           const delay = isAntiBanSafeMode ? Math.floor(3200 + Math.random() * 2300) : 1500;
           if (isAntiBanSafeMode) {
-            setSafetyStatusMessage(`🛡️ Anti-ban delay (${(delay / 1000).toFixed(1)}s)...`);
+            setSafetyStatusMessage(`Anti-ban delay (${(delay / 1000).toFixed(1)}s)...`);
           }
           await sleep(delay);
           setSafetyStatusMessage(null);
@@ -522,7 +522,7 @@ export const BulkSendWhatsAppReminderModal: React.FC<BulkSendWhatsAppReminderMod
             <div
               style={{
                 padding: '1rem 1.5rem',
-                background: 'linear-gradient(135deg, #064e3b 0%, #065f46 50%, #047857 100%)',
+                background: 'linear-gradient(135deg, #dc2626 0%, #b91c1c 100%)',
                 color: '#ffffff',
                 display: 'flex',
                 alignItems: 'center',
@@ -743,9 +743,9 @@ export const BulkSendWhatsAppReminderModal: React.FC<BulkSendWhatsAppReminderMod
                           borderRadius: '6px',
                           fontSize: '0.74rem',
                           fontWeight: 700,
-                          border: isAntiBanSafeMode ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                          backgroundColor: isAntiBanSafeMode ? '#ecfdf5' : '#f8fafc',
-                          color: isAntiBanSafeMode ? '#065f46' : '#64748b',
+                          border: isAntiBanSafeMode ? '1.5px solid #dc2626' : '1px solid #cbd5e1',
+                          backgroundColor: isAntiBanSafeMode ? '#fef2f2' : '#ffffff',
+                          color: isAntiBanSafeMode ? '#b91c1c' : '#64748b',
                           cursor: isSending ? 'not-allowed' : 'pointer',
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -757,8 +757,8 @@ export const BulkSendWhatsAppReminderModal: React.FC<BulkSendWhatsAppReminderMod
                             : 'Fast Mode: 1.5s fixed delay'
                         }
                       >
-                        <ShieldCheck size={13} color={isAntiBanSafeMode ? '#059669' : '#94a3b8'} />
-                        <span>{isAntiBanSafeMode ? '🛡️ Safe Anti-Ban (3-5s)' : '⚡ Fast Mode'}</span>
+                        <ShieldCheck size={13} color={isAntiBanSafeMode ? '#dc2626' : '#94a3b8'} />
+                        <span>{isAntiBanSafeMode ? 'Safe Anti-Ban (3-5s)' : 'Fast Mode'}</span>
                       </button>
 
                       {sentCount > 0 && (
@@ -1494,7 +1494,7 @@ export const BulkSendWhatsAppReminderModal: React.FC<BulkSendWhatsAppReminderMod
                   <div style={{ fontSize: '0.82rem', color: '#334155' }}>
                     Ready to send WhatsApp reminder to <strong>{selectedIds.size}</strong> pending customer{selectedIds.size === 1 ? '' : 's'}.
                     <span style={{ fontSize: '0.74rem', color: '#059669', fontWeight: 600, marginLeft: '6px' }}>
-                      ({isAntiBanSafeMode ? '🛡️ Safe Anti-Ban Active: 3–5s delays + 15s pause / 25 msgs' : '⚡ Fast Mode: 1.5s delay'} • )
+                      ({isAntiBanSafeMode ? 'Safe Anti-Ban Active: 3–5s delays + 15s pause / 25 msgs' : 'Fast Mode: 1.5s delay'} • )
                     </span>
                   </div>
                 )}
@@ -1576,7 +1576,7 @@ export const BulkSendWhatsAppReminderModal: React.FC<BulkSendWhatsAppReminderMod
                       style={{
                         height: '38px',
                         padding: '0 1.4rem',
-                        background: selectedIds.size > 0 ? 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)' : '#94a3b8',
+                        background: selectedIds.size > 0 ? 'linear-gradient(135deg, #dc2626 0%, #b91c1c 100%)' : '#94a3b8',
                         color: '#ffffff',
                         border: 'none',
                         borderRadius: '8px',
@@ -1586,7 +1586,7 @@ export const BulkSendWhatsAppReminderModal: React.FC<BulkSendWhatsAppReminderMod
                         alignItems: 'center',
                         gap: '0.5rem',
                         cursor: selectedIds.size > 0 ? 'pointer' : 'not-allowed',
-                        boxShadow: selectedIds.size > 0 ? '0 4px 6px -1px rgba(22, 163, 74, 0.35)' : 'none',
+                        boxShadow: selectedIds.size > 0 ? '0 4px 6px -1px rgba(220, 38, 38, 0.35)' : 'none',
                         transition: 'all 0.15s',
                       }}
                     >

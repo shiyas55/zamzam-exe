@@ -3,7 +3,6 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { Truck, HandCoins, Receipt, User as UserIcon, LogOut, Wallet, Moon, Sun } from 'lucide-react';
-import { PWAInstallPrompt } from '../components/PWAInstallPrompt';
 
 export const DriverLayout: React.FC = () => {
   const { user, logout } = useAuth();
@@ -160,8 +159,6 @@ export const DriverLayout: React.FC = () => {
           })}
         </nav>
       </div>
-
-      <PWAInstallPrompt />
     </div>
   );
 };

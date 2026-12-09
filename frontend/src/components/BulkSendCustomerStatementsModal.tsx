@@ -277,14 +277,14 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
         if (isAntiBanSafeMode && (i + 1) % 25 === 0) {
           for (let s = 15; s > 0; s--) {
             if (shouldStopRef.current) break;
-            setSafetyStatusMessage(`☕ Safety cooldown: pausing ${s}s after 25 sends...`);
+            setSafetyStatusMessage(`Safety cooldown: pausing ${s}s after 25 sends...`);
             await sleep(1000);
           }
           setSafetyStatusMessage(null);
         } else {
           const delay = isAntiBanSafeMode ? Math.floor(3200 + Math.random() * 2300) : 1800;
           if (isAntiBanSafeMode) {
-            setSafetyStatusMessage(`🛡️ Anti-ban delay (${(delay / 1000).toFixed(1)}s)...`);
+            setSafetyStatusMessage(`Anti-ban delay (${(delay / 1000).toFixed(1)}s)...`);
           }
           await sleep(delay);
           setSafetyStatusMessage(null);
@@ -349,7 +349,7 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
                   width: '32px',
                   height: '32px',
                   borderRadius: '8px',
-                  backgroundColor: '#047857',
+                  backgroundColor: '#dc2626',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -388,7 +388,7 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
                 onClick={() => setIsMinimized(false)}
                 title="Expand back to full window"
                 style={{
-                  backgroundColor: '#047857',
+                  backgroundColor: '#dc2626',
                   color: '#ffffff',
                   border: 'none',
                   borderRadius: '6px',
@@ -507,7 +507,7 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
             <div
               style={{
                 padding: '1rem 1.5rem',
-                backgroundColor: '#064e3b',
+                backgroundColor: '#b91c1c',
                 color: '#ffffff',
                 display: 'flex',
                 alignItems: 'center',
@@ -606,9 +606,9 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
                     borderRadius: '6px',
                     fontSize: '0.76rem',
                     fontWeight: 700,
-                    border: reportType === 'THIS_MONTH' ? '2px solid #047857' : '1px solid #cbd5e1',
-                    backgroundColor: reportType === 'THIS_MONTH' ? '#ecfdf5' : '#ffffff',
-                    color: reportType === 'THIS_MONTH' ? '#065f46' : '#64748b',
+                    border: reportType === 'THIS_MONTH' ? '2px solid #dc2626' : '1px solid #cbd5e1',
+                    backgroundColor: reportType === 'THIS_MONTH' ? '#fef2f2' : '#ffffff',
+                    color: reportType === 'THIS_MONTH' ? '#b91c1c' : '#64748b',
                     cursor: isSending ? 'not-allowed' : 'pointer',
                   }}
                 >
@@ -624,9 +624,9 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
                     borderRadius: '6px',
                     fontSize: '0.76rem',
                     fontWeight: 700,
-                    border: reportType === 'TODAY' ? '2px solid #047857' : '1px solid #cbd5e1',
-                    backgroundColor: reportType === 'TODAY' ? '#ecfdf5' : '#ffffff',
-                    color: reportType === 'TODAY' ? '#065f46' : '#64748b',
+                    border: reportType === 'TODAY' ? '2px solid #dc2626' : '1px solid #cbd5e1',
+                    backgroundColor: reportType === 'TODAY' ? '#fef2f2' : '#ffffff',
+                    color: reportType === 'TODAY' ? '#b91c1c' : '#64748b',
                     cursor: isSending ? 'not-allowed' : 'pointer',
                   }}
                 >
@@ -642,9 +642,9 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
                     borderRadius: '6px',
                     fontSize: '0.76rem',
                     fontWeight: 700,
-                    border: reportType === 'DUE_REMINDER' ? '2px solid #047857' : '1px solid #cbd5e1',
-                    backgroundColor: reportType === 'DUE_REMINDER' ? '#ecfdf5' : '#ffffff',
-                    color: reportType === 'DUE_REMINDER' ? '#065f46' : '#64748b',
+                    border: reportType === 'DUE_REMINDER' ? '2px solid #dc2626' : '1px solid #cbd5e1',
+                    backgroundColor: reportType === 'DUE_REMINDER' ? '#fef2f2' : '#ffffff',
+                    color: reportType === 'DUE_REMINDER' ? '#b91c1c' : '#64748b',
                     cursor: isSending ? 'not-allowed' : 'pointer',
                   }}
                 >
@@ -664,9 +664,9 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
                     borderRadius: '6px',
                     fontSize: '0.76rem',
                     fontWeight: 700,
-                    border: sendFormat === 'IMAGE' ? '2px solid #047857' : '1px solid #cbd5e1',
-                    backgroundColor: sendFormat === 'IMAGE' ? '#ecfdf5' : '#ffffff',
-                    color: sendFormat === 'IMAGE' ? '#065f46' : '#64748b',
+                    border: sendFormat === 'IMAGE' ? '2px solid #dc2626' : '1px solid #cbd5e1',
+                    backgroundColor: sendFormat === 'IMAGE' ? '#fef2f2' : '#ffffff',
+                    color: sendFormat === 'IMAGE' ? '#b91c1c' : '#64748b',
                     cursor: isSending ? 'not-allowed' : 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -686,9 +686,9 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
                     borderRadius: '6px',
                     fontSize: '0.76rem',
                     fontWeight: 700,
-                    border: sendFormat === 'PDF' ? '2px solid #16a34a' : '1px solid #cbd5e1',
-                    backgroundColor: sendFormat === 'PDF' ? '#dcfce7' : '#ffffff',
-                    color: sendFormat === 'PDF' ? '#15803d' : '#64748b',
+                    border: sendFormat === 'PDF' ? '2px solid #dc2626' : '1px solid #cbd5e1',
+                    backgroundColor: sendFormat === 'PDF' ? '#fef2f2' : '#ffffff',
+                    color: sendFormat === 'PDF' ? '#b91c1c' : '#64748b',
                     cursor: isSending ? 'not-allowed' : 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -709,9 +709,9 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
                     borderRadius: '6px',
                     fontSize: '0.76rem',
                     fontWeight: 700,
-                    border: isAntiBanSafeMode ? '1.5px solid #059669' : '1px solid #cbd5e1',
-                    backgroundColor: isAntiBanSafeMode ? '#ecfdf5' : '#ffffff',
-                    color: isAntiBanSafeMode ? '#065f46' : '#64748b',
+                    border: isAntiBanSafeMode ? '1.5px solid #dc2626' : '1px solid #cbd5e1',
+                    backgroundColor: isAntiBanSafeMode ? '#fef2f2' : '#ffffff',
+                    color: isAntiBanSafeMode ? '#b91c1c' : '#64748b',
                     cursor: isSending ? 'not-allowed' : 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -724,8 +724,8 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
                       : 'Fast Mode: 1.8s delay'
                   }
                 >
-                  <ShieldCheck size={13} color={isAntiBanSafeMode ? '#059669' : '#94a3b8'} />
-                  <span>{isAntiBanSafeMode ? '🛡️ Safe Anti-Ban' : '⚡ Fast Mode'}</span>
+                  <ShieldCheck size={13} color={isAntiBanSafeMode ? '#dc2626' : '#94a3b8'} />
+                  <span>{isAntiBanSafeMode ? 'Safe Anti-Ban' : 'Fast Mode'}</span>
                 </button>
               </div>
             </div>
@@ -1037,7 +1037,7 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
                   <div style={{ fontSize: '0.82rem', color: '#334155' }}>
                     Ready to send {reportType === 'THIS_MONTH' ? 'This Month Report' : reportType === 'TODAY' ? "Today's Summary" : 'Due Statements'} to <strong>{selectedCount}</strong> shop{selectedCount === 1 ? '' : 's'}.
                     <span style={{ fontSize: '0.74rem', color: '#059669', fontWeight: 600, marginLeft: '6px' }}>
-                      ({isAntiBanSafeMode ? '🛡️ Safe Anti-Ban Active: 3–5s delays + 15s pause / 25 msgs' : '⚡ Fast Mode'} • )
+                      ({isAntiBanSafeMode ? 'Safe Anti-Ban Active: 3–5s delays + 15s pause / 25 msgs' : 'Fast Mode'} • )
                     </span>
                   </div>
                 )}
@@ -1118,7 +1118,7 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
                       style={{
                         height: '38px',
                         padding: '0 1.4rem',
-                        background: selectedCount > 0 ? 'linear-gradient(135deg, #047857 0%, #065f46 100%)' : '#94a3b8',
+                        background: selectedCount > 0 ? 'linear-gradient(135deg, #dc2626 0%, #b91c1c 100%)' : '#94a3b8',
                         color: '#ffffff',
                         border: 'none',
                         borderRadius: '8px',
@@ -1128,7 +1128,7 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
                         alignItems: 'center',
                         gap: '0.45rem',
                         cursor: selectedCount > 0 ? 'pointer' : 'not-allowed',
-                        boxShadow: selectedCount > 0 ? '0 4px 6px -1px rgba(4, 120, 87, 0.35)' : 'none',
+                        boxShadow: selectedCount > 0 ? '0 4px 6px -1px rgba(220, 38, 38, 0.35)' : 'none',
                       }}
                     >
                       <Send size={15} />

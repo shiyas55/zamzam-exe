@@ -21,7 +21,6 @@ import {
   Filter,
   MapPin,
   CornerDownLeft,
-  Sparkles,
   Phone,
   CheckCircle2,
 } from 'lucide-react';
@@ -618,29 +617,13 @@ export const RecordShopPaymentModal: React.FC<RecordShopPaymentModalProps> = ({
               >
                 <span>1. Customer Shop Selection *</span>
               </label>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                  fontSize: '0.7rem',
-                  fontWeight: 700,
-                  color: '#059669',
-                  backgroundColor: '#ecfdf5',
-                  padding: '2px 7px',
-                  borderRadius: '12px',
-                }}
-              >
-                <Sparkles size={11} /> Power Search Active
-              </span>
             </div>
-
             {selectedCustomer ? (
               <div
                 style={{
                   padding: '0.9rem 1.1rem',
-                  backgroundColor: '#f8fafc',
-                  border: '1.5px solid #059669',
+                  backgroundColor: '#fef2f2',
+                  border: '1.5px solid #dc2626',
                   borderRadius: '10px',
                   display: 'flex',
                   justifyContent: 'space-between',
@@ -651,7 +634,7 @@ export const RecordShopPaymentModal: React.FC<RecordShopPaymentModalProps> = ({
               >
                 <div style={{ flex: 1, minWidth: '220px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                    <Store size={18} color="#059669" />
+                    <Store size={18} color="#dc2626" />
                     <span style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--text-primary)' }}>
                       {selectedCustomer.name}
                     </span>
