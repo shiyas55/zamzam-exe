@@ -286,18 +286,40 @@ if (single) app.whenReady().then(async () => {
 app.on('window-all-closed', () => { /* Tray owns the backend lifetime. */ });
 app.on('before-quit', event => {
   quitting = true;
-  if (waBridge && !waStopped) {
+  const needBackend = Boolean(backend && !stopped);
+  const needWa = Boolean(waBridge && !waStopped);
+  if (!needBackend && !needWa) return;
+
+  event.preventDefault();
+  let backendDone = !needBackend;
+  let waDone = !needWa;
+  const finishQuit = () => {
+    if (backendDone && waDone) app.quit();
+  };
+
+  if (needWa) {
+    // Give headless Chrome time to flush WhatsApp auth cookies/IndexedDB cleanly across PC shutdowns.
     try { waBridge.stdin.end(); } catch {}
+    const waKillTimer = setTimeout(() => {
+      if (!waDone && waBridge && !waStopped) {
+        try { waBridge.kill(); } catch {}
+      }
+      waDone = true;
+      finishQuit();
+    }, 5500);
+    waBridge.once('exit', () => {
+      clearTimeout(waKillTimer);
+      waDone = true;
+      finishQuit();
+    });
   }
-  if (backend && !stopped) {
-    event.preventDefault();
+
+  if (needBackend) {
     // EOF lets Python drain requests and stop PostgreSQL cleanly.
     backend.stdin.end();
     backend.once('exit', () => {
-      if (waBridge && !waStopped) {
-        try { waBridge.kill(); } catch {}
-      }
-      app.quit();
+      backendDone = true;
+      finishQuit();
     });
   }
 });

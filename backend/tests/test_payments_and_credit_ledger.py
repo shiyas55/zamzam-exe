@@ -251,3 +251,35 @@ class PaymentAndCreditLedgerTests(APITestCase):
         }, format="json")
         self.assertEqual(blocked.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("locked", blocked.data["detail"].lower())
+
+    def test_deleted_order_does_not_reduce_next_day_opening_balance(self):
+        """Deleting an order must not double-subtract its amount from future opening balances."""
+        self.client.force_authenticate(user=self.owner)
+
+        # Dec 8: Set opening balance = 1500.00 (no orders yet)
+        res = self.client.post(f"/api/v1/customers/{self.shop.id}/set-balance/", {
+            "balance": "1500.00",
+            "date": "2026-12-08",
+        }, format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+        # Dec 9: Create order of 20 * 35 = 700.00, then delete it
+        order_res = self.client.post("/api/v1/orders/", {
+            "customer_id": str(self.shop.id),
+            "order_date": "2026-12-09",
+            "items": [{"product_id": str(self.product.id), "quantity": 20}],
+        }, format="json")
+        self.assertEqual(order_res.status_code, status.HTTP_201_CREATED)
+        order_id = order_res.data["id"]
+
+        del_res = self.client.delete(f"/api/v1/orders/{order_id}/")
+        self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
+
+        self.shop.refresh_from_db()
+        self.assertEqual(self.shop.current_balance, Decimal("1500.00"))
+
+        # Dec 8, Dec 9, Dec 10 opening balances must ALL be 1500.00 (never 1500 - 700 = 800)
+        for day in ("2026-12-08", "2026-12-09", "2026-12-10"):
+            bal = self.client.get(f"/api/v1/customers/balances-for-date/?date={day}")
+            self.assertEqual(bal.status_code, status.HTTP_200_OK)
+            self.assertEqual(Decimal(bal.data[str(self.shop.id)]), Decimal("1500.00"), f"Mismatch on {day}")

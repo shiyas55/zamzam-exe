@@ -163,6 +163,7 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
 
     initial_balances = {}
     first_order_dates = {}
+    earliest_sale_created_at = {}
     for cid in cust_ids:
         eo = earliest_orders.get(cid)
         if eo:
@@ -172,6 +173,7 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
                 None,
             )
             if cs:
+                earliest_sale_created_at[cid] = cs.created_at
                 if cs.balance_before is not None:
                     initial_balances[cid] = cs.balance_before
                 elif cs.balance_after is not None:
@@ -198,18 +200,42 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
     )
     payments_by_cust = {row["customer_id"]: row["total"] for row in payments_agg}
 
+    # 4b. Inspect orphaned CREDIT_SALE rows (from deleted orders whose reference_order became NULL)
+    # A deletion adjustment ("Order #<num> was deleted") must only subtract from balances
+    # if that deleted order's CREDIT_SALE happened strictly before the customer's earliest
+    # remaining order (meaning it was already baked into init_bal). Otherwise the deleted order
+    # is neither in init_bal nor in orders_agg, so applying the negative deletion adjustment
+    # would wrongly double-subtract the deleted order amount.
+    orphaned_sales_by_cust = {}
+    for row in CreditTransaction.objects.filter(
+        customer_id__in=cust_ids,
+        transaction_type=CreditTransaction.TransactionType.CREDIT_SALE,
+        reference_order__isnull=True,
+    ).values("customer_id", "created_at", "notes"):
+        m = re.search(r"#([A-Za-z0-9-]+)", row.get("notes") or "")
+        if m:
+            orphaned_sales_by_cust.setdefault(row["customer_id"], {})[m.group(1)] = row["created_at"]
+
     # 5. Sum of standalone adjustments strictly after first order date and before target_date
     adjs_qs = CreditTransaction.objects.filter(
         customer_id__in=cust_ids,
         transaction_type=CreditTransaction.TransactionType.ADJUSTMENT,
         reference_order__isnull=True,
         created_at__date__lt=target_date,
-    ).values("customer_id", "created_at", "amount")
+    ).values("customer_id", "created_at", "amount", "notes")
     adjs_by_cust = {}
     for row in adjs_qs:
         cid = row["customer_id"]
+        notes = row.get("notes") or ""
+        del_match = re.search(r"Order\s+#([A-Za-z0-9-]+)\s+was deleted", notes, re.IGNORECASE)
+        if del_match:
+            eo_sale_ts = earliest_sale_created_at.get(cid)
+            deleted_order_ts = orphaned_sales_by_cust.get(cid, {}).get(del_match.group(1))
+            if not (eo_sale_ts and deleted_order_ts and deleted_order_ts < eo_sale_ts):
+                continue
+
         f_date = first_order_dates.get(cid)
-        adj_date = row["created_at"].date()
+        adj_date = timezone.localdate(row["created_at"])
         if f_date is None or adj_date > f_date:
             adjs_by_cust[cid] = adjs_by_cust.get(cid, Decimal("0.00")) + row["amount"]
 

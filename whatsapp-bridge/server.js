@@ -53,22 +53,29 @@ function terminateOrphanedWwebjsBrowser() {
   }
 }
 
-// Delete stale lock files that Chromium leaves behind if terminated abruptly
+// Delete stale lock files that Chromium leaves behind if PC powers off or process terminates abruptly
 function cleanupStaleSessionLocks() {
   const authDir = AUTH_DIR;
   if (!fs.existsSync(authDir)) return;
 
-  const lockFiles = ['SingletonLock', 'SingletonCookie', 'SingletonSocket', 'lockfile', 'DevToolsActivePort'];
+  const lockFiles = new Set([
+    'SingletonLock',
+    'SingletonCookie',
+    'SingletonSocket',
+    'lockfile',
+    'DevToolsActivePort',
+    'LOCK',
+  ]);
 
   function removeLocksInDir(dir, depth = 0) {
-    if (depth > 3) return;
+    if (depth > 6) return;
     try {
       const entries = fs.readdirSync(dir, { withFileTypes: true });
       for (const entry of entries) {
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) {
           removeLocksInDir(full, depth + 1);
-        } else if (lockFiles.includes(entry.name)) {
+        } else if (lockFiles.has(entry.name)) {
           try {
             fs.unlinkSync(full);
             console.log(`🧹 Removed stale browser lock: ${full}`);
@@ -81,6 +88,26 @@ function cleanupStaleSessionLocks() {
   }
 
   removeLocksInDir(authDir);
+}
+
+// Migrate any legacy session_<timestamp> folder into the single persistent `session` folder
+function consolidateLegacySessionDir() {
+  try {
+    if (!fs.existsSync(AUTH_DIR)) return;
+    const canonicalDir = path.join(AUTH_DIR, 'session');
+    if (fs.existsSync(canonicalDir)) return;
+    const legacyDirs = fs
+      .readdirSync(AUTH_DIR, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && /^session_\d+$/.test(d.name))
+      .sort((a, b) => b.name.localeCompare(a.name));
+    if (legacyDirs.length > 0) {
+      const latest = path.join(AUTH_DIR, legacyDirs[0].name);
+      fs.renameSync(latest, canonicalDir);
+      console.log(`🔄 Consolidated legacy WhatsApp session ${legacyDirs[0].name} -> session`);
+    }
+  } catch (err) {
+    console.warn('Could not consolidate legacy WhatsApp session folder:', err.message);
+  }
 }
 
 const app = express();
@@ -99,6 +126,8 @@ let clientInfo = null;
 let stepStatus = 'Initializing Chromium browser...';
 let lastError = null;
 let isResetting = false;
+let isStartingClient = false;
+let reconnectTimer = null;
 
 // Incoming order queue (Holds overnight orders for local PC sync)
 let incomingOrdersQueue = [];
@@ -176,6 +205,8 @@ function getPuppeteerArgs() {
     '--disable-dev-shm-usage',
     '--disable-accelerated-2d-canvas',
     '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-session-crashed-bubble',
     '--disable-gpu',
     '--disable-extensions',
     '--disable-background-timer-throttling',
@@ -287,8 +318,10 @@ function attachClientListeners(targetClient) {
     latestQrImage = null;
     clientInfo = null;
 
+    if (shuttingDown || isResetting) return;
+
     if (reason === 'LOGOUT') {
-      console.log('🔄 Session logged out. Auto-recovering fresh session in 3s...');
+      console.log('🔄 WhatsApp unlinked from phone (LOGOUT). Generating fresh QR...');
       setTimeout(async () => {
         try {
           await resetWhatsAppSession();
@@ -296,7 +329,13 @@ function attachClientListeners(targetClient) {
           console.error('Error during auto-reset after logout:', e.message);
         }
       }, 3000);
+      return;
     }
+
+    // Transient disconnect (Wi-Fi drop, PC sleep/wake, browser crash):
+    // Always preserve the saved `session` folder and reconnect without asking for a new QR scan.
+    console.log('🔄 Transient disconnect. Reconnecting with saved session in 5s...');
+    scheduleReconnect(5000);
   });
 
   // Incoming message listener (Receives 24/7 orders and queues for local PC)
@@ -331,79 +370,76 @@ function attachClientListeners(targetClient) {
   });
 }
 
-// Helper to detect if standard session directory is held by another process
-function isSessionDirectoryLocked() {
-  const sessionPath = path.join(AUTH_DIR, 'session');
-  if (!fs.existsSync(sessionPath)) return false;
-
-  const lockFiles = ['DevToolsActivePort', 'SingletonLock', 'SingletonCookie', 'SingletonSocket', 'lockfile'];
-  for (const f of lockFiles) {
-    const full = path.join(sessionPath, f);
-    if (fs.existsSync(full)) {
-      try {
-        fs.unlinkSync(full);
-      } catch (e) {
-        return true;
-      }
+function scheduleReconnect(delayMs = 10000) {
+  if (shuttingDown || isResetting) return;
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (!clientReady && !shuttingDown && !isResetting) {
+      void startClientSession();
     }
-  }
-  return false;
+  }, delayMs);
 }
 
-// Function to start client session with automatic recovery from zombie browser locks
-async function startClientSession(forceFreshSession = false) {
-  cleanupStaleSessionLocks();
-  const targetVer = await resolveLatestWaVersion();
-  const isLocked = !forceFreshSession && isSessionDirectoryLocked();
-  const customClientId = (forceFreshSession || isLocked) ? 'session_' + Date.now() : undefined;
-  if (isLocked) {
-    console.warn('⚠️ Stale browser lock detected on standard session. Instantly launching with clean isolated session directory to bypass lock!');
-  }
-  client = createClient(targetVer, customClientId);
-  stepStatus = 'Starting Chromium browser & preparing WhatsApp Web...';
-
+// Function to start client session always reusing the canonical `session` directory
+async function startClientSession() {
+  if (isStartingClient || shuttingDown) return;
+  isStartingClient = true;
   try {
-    await client.initialize();
-  } catch (err) {
-    const errMsg = err?.message || String(err);
-    console.error('❌ Error initializing WhatsApp client:', errMsg);
-
-    // Auto-heal if browser is already running or directory locked
-    if (errMsg.includes('The browser is already running') || errMsg.includes('userDataDir')) {
-      console.log('🔄 Browser lock detected. Auto-clearing zombie processes and retrying in 2s...');
-      stepStatus = 'Stale browser lock detected. Clearing and auto-retrying...';
-      terminateOrphanedWwebjsBrowser();
-      await new Promise((r) => setTimeout(r, 2000));
-      cleanupStaleSessionLocks();
-
-      try {
-        if (client) {
-          await client.destroy().catch(() => {});
-        }
-        client = createClient(targetVer);
-        await client.initialize();
-        return;
-      } catch (retryErr) {
-        console.warn('⚠️ Standard session folder locked by system. Falling back to fresh session to unblock QR generation...');
-        stepStatus = 'Generating fresh session QR...';
-        try {
-          if (client) {
-            await client.destroy().catch(() => {});
-          }
-          client = createClient(targetVer, 'session_' + Date.now());
-          await client.initialize();
-          return;
-        } catch (freshErr) {
-          lastError = freshErr?.message || String(freshErr);
-          stepStatus = `Init Error: ${lastError}`;
-          console.error('❌ Fresh session retry failed:', freshErr);
-          return;
-        }
-      }
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
     }
 
-    lastError = errMsg;
-    stepStatus = `Init Error: ${lastError}`;
+    consolidateLegacySessionDir();
+    cleanupStaleSessionLocks();
+    const targetVer = await resolveLatestWaVersion();
+
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (client) {
+        await client.destroy().catch(() => {});
+        client = null;
+      }
+
+      // Always keep clientId=undefined so LocalAuth reuses the single persistent AUTH_DIR/session folder
+      client = createClient(targetVer);
+      stepStatus =
+        attempt === 1
+          ? 'Starting Chromium browser & restoring WhatsApp session...'
+          : `Clearing stale browser lock (attempt ${attempt}/${maxAttempts})...`;
+
+      try {
+        await client.initialize();
+        lastError = null;
+        return;
+      } catch (err) {
+        const errMsg = err?.message || String(err);
+        console.error(`❌ Error initializing WhatsApp client (attempt ${attempt}/${maxAttempts}):`, errMsg);
+
+        const isLockErr =
+          errMsg.includes('The browser is already running') ||
+          errMsg.includes('userDataDir') ||
+          errMsg.includes('EBUSY') ||
+          errMsg.includes('Singleton');
+
+        if (isLockErr && attempt < maxAttempts) {
+          console.log('🔄 Browser lock detected after restart/shutdown. Cleaning zombie processes and retrying saved session...');
+          stepStatus = 'Clearing browser lock from previous shutdown and restoring session...';
+          terminateOrphanedWwebjsBrowser();
+          await new Promise((r) => setTimeout(r, 1800));
+          cleanupStaleSessionLocks();
+          continue;
+        }
+
+        lastError = errMsg;
+        stepStatus = 'Waiting for connection to restore saved WhatsApp session...';
+        scheduleReconnect(10000);
+        return;
+      }
+    }
+  } finally {
+    isStartingClient = false;
   }
 }
 
@@ -446,7 +482,7 @@ async function resetWhatsAppSession() {
     }
   }
 
-  await startClientSession(true);
+  await startClientSession();
   isResetting = false;
 }
 
@@ -859,6 +895,10 @@ let shuttingDown = false;
 async function shutdownBridge() {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   try {
     server.close();
   } catch {}
@@ -866,7 +906,7 @@ async function shutdownBridge() {
     try {
       await Promise.race([
         client.destroy(),
-        new Promise((resolve) => setTimeout(resolve, 4000)),
+        new Promise((resolve) => setTimeout(resolve, 4800)),
       ]);
     } catch {}
   }
