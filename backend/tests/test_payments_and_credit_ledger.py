@@ -191,8 +191,31 @@ class PaymentAndCreditLedgerTests(APITestCase):
         self.shop.refresh_from_db()
         self.assertEqual(self.shop.current_balance, Decimal("-400.00"))
 
-    def test_set_balance_updates_existing_order_previous_balance_and_split_payments(self):
+    def test_set_balance_allowed_only_before_first_order_and_locked_after(self):
         self.client.force_authenticate(user=self.owner)
+
+        # Before any order exists, has_orders is False and Previous Due can be edited repeatedly
+        customer_res = self.client.get(f"/api/v1/customers/{self.shop.id}/")
+        self.assertEqual(customer_res.status_code, status.HTTP_200_OK)
+        self.assertFalse(customer_res.data["has_orders"])
+
+        res1 = self.client.post(f"/api/v1/customers/{self.shop.id}/set-balance/", {
+            "balance": "150.00",
+            "date": "2026-10-05",
+        }, format="json")
+        self.assertEqual(res1.status_code, status.HTTP_200_OK)
+
+        res2 = self.client.post(f"/api/v1/customers/{self.shop.id}/set-balance/", {
+            "balance": "225.00",
+            "date": "2026-10-05",
+        }, format="json")
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+
+        balances = self.client.get("/api/v1/customers/balances-for-date/?date=2026-10-05")
+        self.assertEqual(balances.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(balances.data[str(self.shop.id)]), Decimal("225.00"))
+
+        # Create the customer's first order and record Cash + GPay payments
         order_res = self.client.post("/api/v1/orders/", {
             "customer_id": str(self.shop.id),
             "order_date": "2026-10-05",
@@ -202,23 +225,12 @@ class PaymentAndCreditLedgerTests(APITestCase):
         self.assertEqual(order_res.status_code, status.HTTP_201_CREATED)
         order_id = order_res.data["id"]
 
-        # Record split Cash + GPay payments on that order
         self.client.post("/api/v1/payments/sync-daily-payment/", {
             "customer_id": str(self.shop.id),
             "date": "2026-10-05",
             "cash_amount": "120.00",
             "gpay_amount": "80.00",
             "order_id": order_id,
-        }, format="json")
-
-        # Edit Previous Due twice on the same date while order already exists
-        self.client.post(f"/api/v1/customers/{self.shop.id}/set-balance/", {
-            "balance": "150.00",
-            "date": "2026-10-05",
-        }, format="json")
-        self.client.post(f"/api/v1/customers/{self.shop.id}/set-balance/", {
-            "balance": "225.00",
-            "date": "2026-10-05",
         }, format="json")
 
         detail = self.client.get(f"/api/v1/orders/{order_id}/")
@@ -228,6 +240,14 @@ class PaymentAndCreditLedgerTests(APITestCase):
         self.assertEqual(Decimal(detail.data["paid_gpay"]), Decimal("80.00"))
         self.assertEqual(Decimal(detail.data["paid_amount"]), Decimal("200.00"))
 
-        balances = self.client.get("/api/v1/customers/balances-for-date/?date=2026-10-05")
-        self.assertEqual(balances.status_code, status.HTTP_200_OK)
-        self.assertEqual(Decimal(balances.data[str(self.shop.id)]), Decimal("225.00"))
+        # Now has_orders is True and editing Previous Due must be rejected with 400
+        customer_after = self.client.get(f"/api/v1/customers/{self.shop.id}/")
+        self.assertEqual(customer_after.status_code, status.HTTP_200_OK)
+        self.assertTrue(customer_after.data["has_orders"])
+
+        blocked = self.client.post(f"/api/v1/customers/{self.shop.id}/set-balance/", {
+            "balance": "500.00",
+            "date": "2026-10-05",
+        }, format="json")
+        self.assertEqual(blocked.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("locked", blocked.data["detail"].lower())

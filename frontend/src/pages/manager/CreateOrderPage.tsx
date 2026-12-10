@@ -102,6 +102,7 @@ export interface OrderRow {
   createdAt?: string;
   submittedAt?: string;
   customerCreatedAt?: string;
+  hasExistingOrders?: boolean;
 }
 
 export function updateCustomerStopNote(currentNotes: string | undefined | null, newStop: number | null): string {
@@ -447,6 +448,10 @@ export const CreateOrderPage: React.FC = () => {
   const [openingBalances, setOpeningBalances] = useState<Record<string, string>>({});
 
   const handleOpenPrevDueModal = (row: OrderRow) => {
+    if (row.hasExistingOrders) {
+      setError(`Previous Due is locked for "${row.customerName}" because they already have existing bills/orders.`);
+      return;
+    }
     setPrevDueRow(row);
     setPrevDueAmount(row.customerBalance || '0.00');
     setPrevDueError(null);
@@ -779,6 +784,7 @@ export const CreateOrderPage: React.FC = () => {
             createdAt: existingOrder?.created_at,
             submittedAt: existingOrder?.submitted_at,
             customerCreatedAt: cust.created_at,
+            hasExistingOrders: Boolean(existingOrder || cust.has_orders),
           };
         });
 
@@ -1960,6 +1966,7 @@ export const CreateOrderPage: React.FC = () => {
                 driverName: order?.driver_name || routeDriver?.driver_name || r.driverName || undefined,
                 createdAt: order?.created_at || r.createdAt,
                 submittedAt: order?.submitted_at || r.submittedAt,
+                hasExistingOrders: Boolean(order?.id || r.orderId || r.hasExistingOrders),
               }
             : r
         )
@@ -3347,6 +3354,7 @@ export const CreateOrderPage: React.FC = () => {
                   driverName: order?.driver_name || routeDriver?.driver_name || r.driverName || undefined,
                   createdAt: order?.created_at || r.createdAt,
                   submittedAt: order?.submitted_at || r.submittedAt,
+                  hasExistingOrders: Boolean(order?.id || r.orderId || r.hasExistingOrders),
                 }
               : r
           )
@@ -3355,6 +3363,9 @@ export const CreateOrderPage: React.FC = () => {
         // Clear draft on successful order submission
         if (row.customerId) {
           draftOrderStorage.clearDraft(orderDate, row.customerId);
+          if (order?.id) {
+            setCustomers((prev) => prev.map((c) => (c.id === row.customerId ? { ...c, has_orders: true } : c)));
+          }
         }
 
         successCount++;
@@ -5175,17 +5186,23 @@ export const CreateOrderPage: React.FC = () => {
                         <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: '3px' }}>
                           <span
                             onClick={() => {
-                              if (row.customerId) handleOpenPrevDueModal(row);
+                              if (row.customerId && !row.hasExistingOrders) handleOpenPrevDueModal(row);
                             }}
                             style={{
-                              cursor: row.customerId ? 'pointer' : 'default',
-                              borderBottom: row.customerId ? '1px dashed rgba(0,0,0,0.2)' : 'none',
+                              cursor: row.customerId && !row.hasExistingOrders ? 'pointer' : 'default',
+                              borderBottom: row.customerId && !row.hasExistingOrders ? '1px dashed rgba(0,0,0,0.2)' : 'none',
                             }}
-                            title={row.customerId ? `Click to edit Previous Due for ${row.customerName}` : undefined}
+                            title={
+                              row.customerId
+                                ? row.hasExistingOrders
+                                  ? `Previous Due is locked because ${row.customerName} already has existing bills`
+                                  : `Click to edit Previous Due for ${row.customerName}`
+                                : undefined
+                            }
                           >
                             {formatCurrency(row.customerBalance || '0')}
                           </span>
-                          {row.customerId && (
+                          {row.customerId && !row.hasExistingOrders && (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -5196,9 +5213,9 @@ export const CreateOrderPage: React.FC = () => {
                               style={{
                                 fontSize: '0.58rem',
                                 padding: '0.04rem 0.22rem',
-                                background: '#f0f9ff',
-                                color: '#0284c7',
-                                border: '1px solid #bae6fd',
+                                background: '#fef2f2',
+                                color: '#dc2626',
+                                border: '1px solid #fecaca',
                                 borderRadius: '3px',
                                 cursor: 'pointer',
                                 display: 'inline-flex',

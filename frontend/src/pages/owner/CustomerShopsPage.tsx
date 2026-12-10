@@ -292,8 +292,9 @@ export const CustomerShopsPage: React.FC = () => {
         product_prices: product_prices.length > 0 ? product_prices : undefined,
       });
 
-      // Update Due Balance if modified by manager/owner
+      // Update Due Balance if modified by manager/owner (only allowed for customers without existing orders)
       if (
+        !editingCustomer.has_orders &&
         editDueBalance.trim() !== '' &&
         !isNaN(Number(editDueBalance)) &&
         Number(editDueBalance) !== Number(editingCustomer.current_balance || 0)
@@ -1027,19 +1028,29 @@ export const CustomerShopsPage: React.FC = () => {
                 <div className="form-group">
                   <label className="form-label" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <span>Current Outstanding Due (₹)</span>
-                    <span style={{ fontSize: '0.72rem', color: '#b91c1c', fontWeight: 700 }}>Direct Balance Edit</span>
+                    <span style={{ fontSize: '0.72rem', color: editingCustomer?.has_orders ? '#64748b' : '#b91c1c', fontWeight: 700 }}>
+                      {editingCustomer?.has_orders ? 'Locked (Has Orders)' : 'Direct Balance Edit'}
+                    </span>
                   </label>
                   <input
                     type="number"
                     step="0.01"
                     className="form-input"
-                    style={{ fontWeight: 800, color: '#b91c1c' }}
+                    disabled={Boolean(editingCustomer?.has_orders)}
+                    style={{
+                      fontWeight: 800,
+                      color: editingCustomer?.has_orders ? '#64748b' : '#b91c1c',
+                      backgroundColor: editingCustomer?.has_orders ? '#f8fafc' : undefined,
+                      cursor: editingCustomer?.has_orders ? 'not-allowed' : undefined,
+                    }}
                     value={editDueBalance}
                     onChange={(e) => setEditDueBalance(e.target.value)}
                     placeholder="0.00"
                   />
                   <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '3px' }}>
-                    Set or correct this shop's current outstanding receivable due.
+                    {editingCustomer?.has_orders
+                      ? 'Previous Due is locked because this shop already has existing bills/orders.'
+                      : "Set or correct this shop's current outstanding receivable due."}
                   </div>
                 </div>
               </div>

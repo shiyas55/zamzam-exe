@@ -19,6 +19,7 @@ class CustomerSerializer(serializers.ModelSerializer):
     product_prices = CustomerProductPriceInputSerializer(many=True, required=False, write_only=True)
     custom_prices = serializers.SerializerMethodField(read_only=True)
     documents_count = serializers.IntegerField(source="documents.count", read_only=True)
+    has_orders = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = Customer
@@ -41,10 +42,16 @@ class CustomerSerializer(serializers.ModelSerializer):
             "product_prices",
             "custom_prices",
             "documents_count",
+            "has_orders",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "current_balance", "is_credit_exceeded", "custom_prices", "documents_count", "created_at", "updated_at"]
+        read_only_fields = ["id", "current_balance", "is_credit_exceeded", "custom_prices", "documents_count", "has_orders", "created_at", "updated_at"]
+
+    def get_has_orders(self, obj) -> bool:
+        if hasattr(obj, "has_existing_orders"):
+            return bool(obj.has_existing_orders)
+        return obj.orders.exclude(status="CANCELLED").exists()
 
     @extend_schema_field(OpenApiTypes.OBJECT)
     def get_custom_prices(self, obj):

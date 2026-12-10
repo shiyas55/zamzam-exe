@@ -1,11 +1,12 @@
 from decimal import Decimal
-from django.db.models import Sum, Count, Prefetch, Q
+from django.db.models import Sum, Count, Prefetch, Q, Exists, OuterRef
 from django.utils import timezone
 from rest_framework import viewsets, permissions, filters, status, serializers as drf_serializers
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from drf_spectacular.utils import extend_schema
 from apps.common.permissions import IsManagerOrOwner
+from apps.orders.models import Order
 from apps.products.models import Product
 from .models import Customer, CustomerProductPrice, CustomerDocument
 from .serializers import (
@@ -50,7 +51,16 @@ class CustomerViewSet(viewsets.ModelViewSet):
             ).order_by("effective_from", "created_at"),
             to_attr="prefetched_custom_prices",
         )
-        queryset = Customer.objects.select_related("route").prefetch_related(active_prices_pref).all()
+        queryset = (
+            Customer.objects.select_related("route")
+            .prefetch_related(active_prices_pref)
+            .annotate(
+                has_existing_orders=Exists(
+                    Order.objects.filter(customer=OuterRef("pk")).exclude(status=Order.Status.CANCELLED)
+                )
+            )
+            .all()
+        )
 
         # Route filter query param (for managers/owners)
         route_id = self.request.query_params.get("route")
@@ -321,6 +331,12 @@ class CustomerViewSet(viewsets.ModelViewSet):
         from apps.credits.services import record_adjustment_service
 
         with transaction.atomic():
+            if Order.objects.filter(customer=customer).exclude(status=Order.Status.CANCELLED).exists():
+                return Response(
+                    {"detail": "Previous Due is locked because this customer already has existing bills/orders."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
             current_opening_balances = get_customers_opening_balances_for_date(target_date=target_date, customer_ids=[customer.id])
             current_opening = Decimal(current_opening_balances.get(str(customer.id), str(customer.current_balance)))
 
