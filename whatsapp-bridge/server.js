@@ -39,17 +39,31 @@ const AUTH_DIR = path.resolve(process.env.ZAMZAM_WA_AUTH_DIR || path.join(__dirn
 
 // Kill orphaned headless Chrome/Edge processes holding the WhatsApp auth session lock
 function terminateOrphanedWwebjsBrowser() {
-  if (process.platform === 'win32') {
-    try {
-      const { execSync } = require('child_process');
-      execSync(
-        `powershell -NoProfile -ExecutionPolicy Bypass -Command "$procs = Get-CimInstance Win32_Process -Filter \\"Name = 'chrome.exe' OR Name = 'msedge.exe'\\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*wwebjs_auth*' -or $_.CommandLine -like '*whatsapp-auth*' -or $_.CommandLine -like '*whatsapp-bridge*' }; if ($procs) { $procs | Stop-Process -Force -ErrorAction SilentlyContinue }"`,
-        { timeout: 5000, stdio: 'ignore' }
-      );
-      console.log('🧹 Cleaned up any orphaned WhatsApp Chrome background processes via PowerShell.');
-    } catch (e) {
-      // Non-fatal if no process or command timeout
-    }
+  if (process.platform !== 'win32') return;
+  try {
+    const { execFileSync } = require('child_process');
+    const psScript = [
+      `$selfPid = ${process.pid};`,
+      `$parentPid = ${process.ppid || 0};`,
+      `$targets = Get-CimInstance Win32_Process | Where-Object {`,
+      `  $_.ProcessId -ne $selfPid -and`,
+      `  $_.ProcessId -ne $parentPid -and`,
+      `  ($_.Name -match 'chrome|msedge|headless') -and`,
+      `  ($_.CommandLine -and ($_.CommandLine -match 'wwebjs_auth|whatsapp-auth'))`,
+      `};`,
+      `foreach ($p in $targets) {`,
+      `  try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch {}`,
+      `  try { & taskkill.exe /F /T /PID $p.ProcessId 2>$null } catch {}`,
+      `}`,
+    ].join(' ');
+    execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+      { timeout: 8000, stdio: 'ignore' }
+    );
+    console.log('🧹 Cleaned up any orphaned WhatsApp Chrome background processes.');
+  } catch (e) {
+    // Non-fatal if no process or command timeout
   }
 }
 
@@ -381,6 +395,20 @@ function scheduleReconnect(delayMs = 10000) {
   }, delayMs);
 }
 
+// Ensure `AUTH_DIR/session` is unlocked before Chromium starts
+async function ensureSessionUnlocked() {
+  const sessionDir = path.join(AUTH_DIR, 'session');
+  const lockCandidates = ['lockfile', 'SingletonLock', 'SingletonCookie', 'SingletonSocket', 'DevToolsActivePort'];
+  for (let i = 0; i < 3; i++) {
+    cleanupStaleSessionLocks();
+    const stillLocked = lockCandidates.some((name) => fs.existsSync(path.join(sessionDir, name)));
+    if (!stillLocked) return;
+    terminateOrphanedWwebjsBrowser();
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  cleanupStaleSessionLocks();
+}
+
 // Function to start client session always reusing the canonical `session` directory
 async function startClientSession() {
   if (isStartingClient || shuttingDown) return;
@@ -392,7 +420,7 @@ async function startClientSession() {
     }
 
     consolidateLegacySessionDir();
-    cleanupStaleSessionLocks();
+    await ensureSessionUnlocked();
     const targetVer = await resolveLatestWaVersion();
 
     const maxAttempts = 3;

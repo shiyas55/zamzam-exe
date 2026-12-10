@@ -302,6 +302,12 @@ app.on('before-quit', event => {
     try { waBridge.stdin.end(); } catch {}
     const waKillTimer = setTimeout(() => {
       if (!waDone && waBridge && !waStopped) {
+        if (process.platform === 'win32' && waBridge.pid) {
+          try {
+            const { execFileSync } = require('child_process');
+            execFileSync('taskkill.exe', ['/F', '/T', '/PID', String(waBridge.pid)], { timeout: 3000, stdio: 'ignore' });
+          } catch {}
+        }
         try { waBridge.kill(); } catch {}
       }
       waDone = true;
