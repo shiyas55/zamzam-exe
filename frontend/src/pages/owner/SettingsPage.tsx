@@ -41,6 +41,8 @@ import {
   ZoomIn,
   ZoomOut,
   QrCode,
+  RefreshCw,
+  Trash2,
 } from 'lucide-react';
 import { settingsService } from '../../services/settingsService';
 import {
@@ -49,6 +51,8 @@ import {
   getWhatsAppBridgeBaseUrl,
   getWhatsAppBridgeQrUrl,
   setWhatsAppBridgeBaseUrl,
+  reconnectWhatsAppBridgeSession,
+  resetWhatsAppBridgeSession,
 } from '../../utils/whatsappBridgeUtils';
 
 const DatabaseStorageBackupSection = React.lazy(() =>
@@ -153,6 +157,7 @@ export const SettingsPage: React.FC = () => {
   // Local WhatsApp Laptop Bridge State
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus | null>(null);
   const [checkingBridge, setCheckingBridge] = useState(false);
+  const [bridgeActionBusy, setBridgeActionBusy] = useState<'reconnect' | 'reset' | null>(null);
   const [bridgeUrl, setBridgeUrl] = useState(() => getWhatsAppBridgeBaseUrl());
   const [isEditingBridgeUrl, setIsEditingBridgeUrl] = useState(false);
   const [customBridgeUrlInput, setCustomBridgeUrlInput] = useState(() => getWhatsAppBridgeBaseUrl());
@@ -165,6 +170,30 @@ export const SettingsPage: React.FC = () => {
       setBridgeUrl(getWhatsAppBridgeBaseUrl());
     } finally {
       setCheckingBridge(false);
+    }
+  };
+
+  const handleReconnectBridge = async () => {
+    setBridgeActionBusy('reconnect');
+    try {
+      await reconnectWhatsAppBridgeSession();
+      setTimeout(() => {
+        void refreshBridgeStatus();
+      }, 1500);
+    } finally {
+      setBridgeActionBusy(null);
+    }
+  };
+
+  const handleResetAndConnectNewBridge = async () => {
+    if (!window.confirm('Remove current WhatsApp link and scan a new QR code?')) return;
+    setBridgeActionBusy('reset');
+    try {
+      await resetWhatsAppBridgeSession(true);
+      void refreshBridgeStatus();
+      window.open(getWhatsAppBridgeQrUrl(), '_blank');
+    } finally {
+      setBridgeActionBusy(null);
     }
   };
 
@@ -1440,6 +1469,50 @@ export const SettingsPage: React.FC = () => {
                       >
                         <QrCode size={15} />
                         <span>Link WhatsApp (Scan QR)</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={bridgeActionBusy !== null}
+                        onClick={handleReconnectBridge}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          padding: '0.45rem 0.85rem',
+                          fontSize: '0.82rem',
+                          fontWeight: 600,
+                          borderRadius: '8px',
+                          backgroundColor: '#ffffff',
+                          color: '#dc2626',
+                          border: '1px solid #fca5a5',
+                          cursor: bridgeActionBusy === 'reconnect' ? 'wait' : 'pointer',
+                        }}
+                      >
+                        <RefreshCw size={14} className={bridgeActionBusy === 'reconnect' ? 'animate-spin' : ''} />
+                        <span>Reconnect</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={bridgeActionBusy !== null}
+                        onClick={handleResetAndConnectNewBridge}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          padding: '0.45rem 0.85rem',
+                          fontSize: '0.82rem',
+                          fontWeight: 700,
+                          borderRadius: '8px',
+                          backgroundColor: '#fef2f2',
+                          color: '#b91c1c',
+                          border: '1px solid #fca5a5',
+                          cursor: bridgeActionBusy === 'reset' ? 'wait' : 'pointer',
+                        }}
+                      >
+                        <Trash2 size={14} />
+                        <span>Remove &amp; Connect New</span>
                       </button>
 
                       <button

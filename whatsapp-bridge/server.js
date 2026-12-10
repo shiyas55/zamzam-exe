@@ -49,7 +49,7 @@ function terminateOrphanedWwebjsBrowser() {
       `  $_.ProcessId -ne $selfPid -and`,
       `  $_.ProcessId -ne $parentPid -and`,
       `  ($_.Name -match 'chrome|msedge|headless') -and`,
-      `  ($_.CommandLine -and ($_.CommandLine -match 'wwebjs_auth|whatsapp-auth'))`,
+      `  ($_.CommandLine -and ($_.CommandLine -match 'wwebjs_auth|whatsapp-auth|whatsapp-bridge' -or $_.CommandLine -match 'Zamzam Foods'))`,
       `};`,
       `foreach ($p in $targets) {`,
       `  try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch {}`,
@@ -104,12 +104,64 @@ function cleanupStaleSessionLocks() {
   removeLocksInDir(authDir);
 }
 
+// Persistent marker for active WhatsApp profile folder inside AUTH_DIR (survives restarts/reboots cleanly)
+const ACTIVE_SESSION_FILE = path.join(AUTH_DIR, 'active-session.txt');
+
+function getActiveSessionClientId() {
+  try {
+    if (fs.existsSync(ACTIVE_SESSION_FILE)) {
+      const saved = fs.readFileSync(ACTIVE_SESSION_FILE, 'utf8').trim();
+      if (saved && /^[a-zA-Z0-9_-]+$/.test(saved) && saved !== 'session') {
+        return saved;
+      }
+    }
+  } catch {}
+  return undefined;
+}
+
+function setActiveSessionClientId(clientId) {
+  try {
+    fs.mkdirSync(AUTH_DIR, { recursive: true });
+    if (!clientId || clientId === 'session') {
+      if (fs.existsSync(ACTIVE_SESSION_FILE)) fs.unlinkSync(ACTIVE_SESSION_FILE);
+    } else {
+      fs.writeFileSync(ACTIVE_SESSION_FILE, clientId, 'utf8');
+    }
+  } catch (err) {
+    console.warn('Could not persist active-session marker:', err.message);
+  }
+}
+
+function getActiveSessionDir() {
+  const clientId = getActiveSessionClientId();
+  return path.join(AUTH_DIR, clientId ? `session-${clientId}` : 'session');
+}
+
+// Sweep any leftover unused session folders when safe
+function cleanupUnusedSessionDirs() {
+  try {
+    if (!fs.existsSync(AUTH_DIR)) return;
+    const activeName = path.basename(getActiveSessionDir());
+    const entries = fs.readdirSync(AUTH_DIR, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isDirectory() && entry.name.startsWith('session') && entry.name !== activeName) {
+        try {
+          fs.rmSync(path.join(AUTH_DIR, entry.name), { recursive: true, force: true, maxRetries: 2 });
+        } catch {}
+      }
+    }
+  } catch {}
+}
+
 // Migrate any legacy session_<timestamp> folder into the single persistent `session` folder
 function consolidateLegacySessionDir() {
   try {
     if (!fs.existsSync(AUTH_DIR)) return;
     const canonicalDir = path.join(AUTH_DIR, 'session');
-    if (fs.existsSync(canonicalDir)) return;
+    if (fs.existsSync(canonicalDir) || fs.existsSync(ACTIVE_SESSION_FILE)) {
+      cleanupUnusedSessionDirs();
+      return;
+    }
     const legacyDirs = fs
       .readdirSync(AUTH_DIR, { withFileTypes: true })
       .filter((d) => d.isDirectory() && /^session_\d+$/.test(d.name))
@@ -119,6 +171,7 @@ function consolidateLegacySessionDir() {
       fs.renameSync(latest, canonicalDir);
       console.log(`🔄 Consolidated legacy WhatsApp session ${legacyDirs[0].name} -> session`);
     }
+    cleanupUnusedSessionDirs();
   } catch (err) {
     console.warn('Could not consolidate legacy WhatsApp session folder:', err.message);
   }
@@ -256,6 +309,9 @@ function createClient(version, customClientId) {
 
   const newClient = new Client({
     authStrategy: new SafeLocalAuth(authOptions),
+    // Give slower Windows laptops / cold starts up to 2 minutes before timing out auth restore
+    authTimeoutMs: 120000,
+    qrMaxRetries: 15,
     // Load live web.whatsapp.com natively without CDP request interception, which can stall MMS media uploads.
     webVersionCache: {
       type: 'none',
@@ -395,9 +451,9 @@ function scheduleReconnect(delayMs = 10000) {
   }, delayMs);
 }
 
-// Ensure `AUTH_DIR/session` is unlocked before Chromium starts
+// Ensure active session dir is unlocked before Chromium starts
 async function ensureSessionUnlocked() {
-  const sessionDir = path.join(AUTH_DIR, 'session');
+  const sessionDir = getActiveSessionDir();
   const lockCandidates = ['lockfile', 'SingletonLock', 'SingletonCookie', 'SingletonSocket', 'DevToolsActivePort'];
   for (let i = 0; i < 3; i++) {
     cleanupStaleSessionLocks();
@@ -409,7 +465,7 @@ async function ensureSessionUnlocked() {
   cleanupStaleSessionLocks();
 }
 
-// Function to start client session always reusing the canonical `session` directory
+// Function to start client session always reusing the active persistent session directory
 async function startClientSession() {
   if (isStartingClient || shuttingDown) return;
   isStartingClient = true;
@@ -422,16 +478,18 @@ async function startClientSession() {
     consolidateLegacySessionDir();
     await ensureSessionUnlocked();
     const targetVer = await resolveLatestWaVersion();
+    const activeClientId = getActiveSessionClientId();
 
     const maxAttempts = 3;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (isResetting || shuttingDown) return;
       if (client) {
-        await client.destroy().catch(() => {});
+        await Promise.race([client.destroy().catch(() => {}), new Promise((r) => setTimeout(r, 2500))]);
         client = null;
       }
 
-      // Always keep clientId=undefined so LocalAuth reuses the single persistent AUTH_DIR/session folder
-      client = createClient(targetVer);
+      lastError = null;
+      client = createClient(targetVer, activeClientId);
       stepStatus =
         attempt === 1
           ? 'Starting Chromium browser & restoring WhatsApp session...'
@@ -471,47 +529,92 @@ async function startClientSession() {
   }
 }
 
-// Function to cleanly reset WhatsApp session (destroys client, clears cache, creates fresh instance)
+// Reconnect using existing saved WhatsApp session without logging out
+async function reconnectWhatsAppSession() {
+  if (isResetting || shuttingDown) return;
+  console.log('🔄 Reconnecting WhatsApp session using saved profile...');
+  stepStatus = 'Reconnecting saved WhatsApp session...';
+  lastError = null;
+  clientReady = false;
+  clientInfo = null;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (client) {
+    await Promise.race([client.destroy().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+    client = null;
+  }
+  terminateOrphanedWwebjsBrowser();
+  await new Promise((r) => setTimeout(r, 800));
+  cleanupStaleSessionLocks();
+  isStartingClient = false;
+  await startClientSession();
+}
+
+// Function to cleanly reset WhatsApp session (destroys client, removes/rotates session, creates fresh QR)
 async function resetWhatsAppSession() {
   if (isResetting) return;
   isResetting = true;
 
-  console.log('🔄 Performing complete WhatsApp session reset...');
-  stepStatus = 'Resetting WhatsApp session...';
-  lastError = null;
-  clientReady = false;
-  latestQrText = null;
-  latestQrImage = null;
-  clientInfo = null;
-
-  if (client) {
-    try {
-      await client.destroy();
-      console.log('✅ Previous client destroyed.');
-    } catch (err) {
-      console.warn('Warning during client destroy:', err.message);
+  try {
+    console.log('🔄 Performing complete WhatsApp session reset...');
+    stepStatus = 'Resetting WhatsApp session & preparing new QR...';
+    lastError = null;
+    clientReady = false;
+    latestQrText = null;
+    latestQrImage = null;
+    clientInfo = null;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
     }
-    client = null;
-  }
 
-  // Force-kill any orphaned headless Chrome/Edge processes locking .wwebjs_auth
-  terminateOrphanedWwebjsBrowser();
-  await new Promise((r) => setTimeout(r, 1500));
-  cleanupStaleSessionLocks();
-
-  // Remove auth directory safely
-  const authPath = AUTH_DIR;
-  if (fs.existsSync(authPath)) {
-    try {
-      fs.rmSync(authPath, { recursive: true, force: true, maxRetries: 3 });
-      console.log('🗑️ .wwebjs_auth deleted successfully.');
-    } catch (rmErr) {
-      console.warn('Note: .wwebjs_auth locked, continuing with clean session reset.');
+    if (client) {
+      await Promise.race([
+        client.destroy().then(() => console.log('✅ Previous client destroyed.')).catch((err) => {
+          console.warn('Warning during client destroy:', err.message);
+        }),
+        new Promise((r) => setTimeout(r, 3000)),
+      ]);
+      client = null;
     }
-  }
 
-  await startClientSession();
-  isResetting = false;
+    // Force-kill any orphaned headless Chrome/Edge processes locking AUTH_DIR
+    terminateOrphanedWwebjsBrowser();
+    await new Promise((r) => setTimeout(r, 1000));
+    cleanupStaleSessionLocks();
+
+    // Try removing all existing session folders cleanly; if Windows still holds EBUSY on old folder,
+    // switch active-session marker to a fresh folder name so QR generation never gets blocked.
+    let deletedCleanly = true;
+    if (fs.existsSync(AUTH_DIR)) {
+      const entries = fs.readdirSync(AUTH_DIR, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isDirectory() && entry.name.startsWith('session')) {
+          const targetDir = path.join(AUTH_DIR, entry.name);
+          try {
+            fs.rmSync(targetDir, { recursive: true, force: true, maxRetries: 3 });
+          } catch (rmErr) {
+            deletedCleanly = false;
+            console.warn(`Note: ${entry.name} still locked by Windows, rotating to a clean profile.`);
+          }
+          if (fs.existsSync(targetDir)) deletedCleanly = false;
+        }
+      }
+    }
+
+    if (deletedCleanly) {
+      setActiveSessionClientId(undefined);
+    } else {
+      setActiveSessionClientId(`s${Date.now()}`);
+    }
+
+    isStartingClient = false;
+    await startClientSession();
+  } finally {
+    isResetting = false;
+  }
 }
 
 // Helper: Format phone number into WhatsApp chatId
@@ -559,7 +662,10 @@ function renderQrPage(req, res) {
             <p><strong>Connected Number:</strong> ${client?.info?.wid?.user || 'Active'}</p>
             <p><strong>Push Name:</strong> ${client?.info?.pushname || 'Zamzam'}</p>
             <hr style="border: 0; border-top: 1px solid #334155; margin: 1.5rem 0;" />
-            <a href="/reset" class="btn-reset" onclick="return confirm('Do you want to log out and re-link WhatsApp with a new QR code?');">🔄 Re-link Another WhatsApp Number</a>
+            <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+              <a href="/reconnect" class="btn-reset" style="background: #1d4ed8; color: #fff; border-color: #3b82f6;">🔄 Reconnect Session</a>
+              <a href="/reset" class="btn-reset" style="background: #dc2626; color: #fff; border-color: #ef4444;" onclick="return confirm('Remove current WhatsApp link and scan a new QR code?');">🗑️ Remove &amp; Connect New</a>
+            </div>
           </div>
         </body>
       </html>
@@ -590,8 +696,9 @@ function renderQrPage(req, res) {
             <div class="status-badge">${stepStatus}</div>
             <p style="color: #94a3b8; font-size: 0.9rem;">Starting Chromium browser & preparing WhatsApp Web.<br/>This page will auto-refresh every 3s.</p>
             ${lastError ? `<p style="color: #f87171; font-size: 0.8rem; background: #450a0a; padding: 8px; border-radius: 8px;">⚠️ ${lastError}</p>` : ''}
-            <div style="margin-top: 20px;">
-              <a href="/reset" class="btn-reset" onclick="return confirm('Reset WhatsApp browser session completely?');">🔄 Force Reset Session</a>
+            <div style="margin-top: 20px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+              <a href="/reconnect" class="btn-reset" style="background: #2563eb;">🔄 Reconnect Saved</a>
+              <a href="/reset" class="btn-reset" onclick="return confirm('Remove current session and get a fresh QR code?');">🗑️ Remove &amp; Connect New</a>
             </div>
           </div>
         </body>
@@ -648,32 +755,35 @@ function renderQrPage(req, res) {
 app.get('/', renderQrPage);
 app.get('/qr', renderQrPage);
 
-// 0b. Session reset routes
-app.get('/reset', async (req, res) => {
-  try {
-    await resetWhatsAppSession();
-    res.redirect('/qr');
-  } catch (err) {
-    res.status(500).send(`Failed to reset session: ${err.message}`);
-  }
+// 0b. Session reconnect & reset routes (respond immediately while browser restarts in background)
+app.get('/reconnect', (req, res) => {
+  void reconnectWhatsAppSession();
+  res.redirect('/qr');
 });
 
-app.post('/reset', async (req, res) => {
-  try {
-    await resetWhatsAppSession();
-    res.json({ success: true, message: 'WhatsApp session reset initiated.' });
-  } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
-  }
+app.post('/reconnect', (req, res) => {
+  void reconnectWhatsAppSession();
+  res.json({ success: true, message: 'WhatsApp reconnect initiated.' });
 });
 
-app.post('/api/reset', async (req, res) => {
-  try {
-    await resetWhatsAppSession();
-    res.json({ success: true, message: 'WhatsApp session reset initiated.' });
-  } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
-  }
+app.post('/api/reconnect', (req, res) => {
+  void reconnectWhatsAppSession();
+  res.json({ success: true, message: 'WhatsApp reconnect initiated.' });
+});
+
+app.get('/reset', (req, res) => {
+  void resetWhatsAppSession();
+  res.redirect('/qr');
+});
+
+app.post('/reset', (req, res) => {
+  void resetWhatsAppSession();
+  res.json({ success: true, message: 'WhatsApp session reset initiated.' });
+});
+
+app.post('/api/reset', (req, res) => {
+  void resetWhatsAppSession();
+  res.json({ success: true, message: 'WhatsApp session reset initiated.' });
 });
 
 // 0c. UptimeRobot Health Check (Keeps Render service awake 24/7)

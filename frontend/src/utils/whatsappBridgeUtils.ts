@@ -133,15 +133,32 @@ export async function checkWhatsAppBridgeStatus(): Promise<BridgeStatus> {
 }
 
 /**
+ * Reconnect WhatsApp bridge using the saved session folder without logging out.
+ */
+export async function reconnectWhatsAppBridgeSession(): Promise<boolean> {
+  try {
+    const bridgeUrl = getWhatsAppBridgeBaseUrl();
+    const res = await fetch(`${bridgeUrl}/api/reconnect`, {
+      method: 'POST',
+      headers: { 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(5000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Reset WhatsApp bridge session, destroying locks and forcing a fresh QR code.
  */
 export async function resetWhatsAppBridgeSession(force = true): Promise<boolean> {
   try {
     const bridgeUrl = getWhatsAppBridgeBaseUrl();
-    const res = await fetch(`${bridgeUrl}/reset?force=${force}`, {
+    const res = await fetch(`${bridgeUrl}/api/reset?force=${force}`, {
       method: 'POST',
       headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(5000),
     });
     return res.ok;
   } catch {
