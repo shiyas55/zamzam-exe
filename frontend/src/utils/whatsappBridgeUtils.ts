@@ -99,6 +99,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 export interface BridgeStatus {
   connected: boolean;
   hasQr: boolean;
+  pairingCode?: string | null;
+  pairingPhone?: string | null;
   stepStatus?: string;
   info?: {
     phone?: string;
@@ -124,11 +126,45 @@ export async function checkWhatsAppBridgeStatus(): Promise<BridgeStatus> {
     return {
       connected: Boolean(data.connected),
       hasQr: Boolean(data.hasQr),
+      pairingCode: data.pairingCode || null,
+      pairingPhone: data.pairingPhone || null,
       stepStatus: data.stepStatus || undefined,
       info: data.info || null,
     };
   } catch {
     return { connected: false, hasQr: false };
+  }
+}
+
+/**
+ * Request an 8-character WhatsApp pairing code for a phone number (no QR scan needed).
+ */
+export async function requestWhatsAppPairingCode(phone: string): Promise<{
+  success: boolean;
+  code?: string;
+  formattedCode?: string;
+  pending?: boolean;
+  alreadyConnected?: boolean;
+  error?: string;
+}> {
+  try {
+    const bridgeUrl = getWhatsAppBridgeBaseUrl();
+    const res = await fetch(`${bridgeUrl}/api/pair-code`, {
+      method: 'POST',
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ phone }),
+      signal: AbortSignal.timeout(25000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { success: false, error: data.error || 'Failed to generate pairing code.' };
+    }
+    return data;
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : 'Bridge request failed.' };
   }
 }
 

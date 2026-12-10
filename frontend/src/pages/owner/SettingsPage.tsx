@@ -53,6 +53,7 @@ import {
   setWhatsAppBridgeBaseUrl,
   reconnectWhatsAppBridgeSession,
   resetWhatsAppBridgeSession,
+  requestWhatsAppPairingCode,
 } from '../../utils/whatsappBridgeUtils';
 
 const DatabaseStorageBackupSection = React.lazy(() =>
@@ -157,7 +158,10 @@ export const SettingsPage: React.FC = () => {
   // Local WhatsApp Laptop Bridge State
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus | null>(null);
   const [checkingBridge, setCheckingBridge] = useState(false);
-  const [bridgeActionBusy, setBridgeActionBusy] = useState<'reconnect' | 'reset' | null>(null);
+  const [bridgeActionBusy, setBridgeActionBusy] = useState<'reconnect' | 'reset' | 'pair' | null>(null);
+  const [pairingPhoneInput, setPairingPhoneInput] = useState('');
+  const [pairingCodeValue, setPairingCodeValue] = useState<string | null>(null);
+  const [pairingError, setPairingError] = useState<string | null>(null);
   const [bridgeUrl, setBridgeUrl] = useState(() => getWhatsAppBridgeBaseUrl());
   const [isEditingBridgeUrl, setIsEditingBridgeUrl] = useState(false);
   const [customBridgeUrlInput, setCustomBridgeUrlInput] = useState(() => getWhatsAppBridgeBaseUrl());
@@ -167,6 +171,12 @@ export const SettingsPage: React.FC = () => {
     try {
       const s = await checkWhatsAppBridgeStatus();
       setBridgeStatus(s);
+      if (s.pairingCode) {
+        const raw = s.pairingCode;
+        setPairingCodeValue(raw.length === 8 ? `${raw.slice(0, 4)}-${raw.slice(4)}` : raw);
+      } else if (s.connected) {
+        setPairingCodeValue(null);
+      }
       setBridgeUrl(getWhatsAppBridgeBaseUrl());
     } finally {
       setCheckingBridge(false);
@@ -188,10 +198,34 @@ export const SettingsPage: React.FC = () => {
   const handleResetAndConnectNewBridge = async () => {
     if (!window.confirm('Remove current WhatsApp link and scan a new QR code?')) return;
     setBridgeActionBusy('reset');
+    setPairingCodeValue(null);
+    setPairingError(null);
     try {
       await resetWhatsAppBridgeSession(true);
       void refreshBridgeStatus();
       window.open(getWhatsAppBridgeQrUrl(), '_blank');
+    } finally {
+      setBridgeActionBusy(null);
+    }
+  };
+
+  const handleRequestPairingCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pairingPhoneInput.trim()) return;
+    setBridgeActionBusy('pair');
+    setPairingError(null);
+    try {
+      const res = await requestWhatsAppPairingCode(pairingPhoneInput.trim());
+      if (!res.success) {
+        setPairingError(res.error || 'Could not generate pairing code.');
+      } else if (res.formattedCode || res.code) {
+        setPairingCodeValue(res.formattedCode || res.code || null);
+        void refreshBridgeStatus();
+      } else {
+        setTimeout(() => {
+          void refreshBridgeStatus();
+        }, 3000);
+      }
     } finally {
       setBridgeActionBusy(null);
     }
@@ -1678,15 +1712,74 @@ export const SettingsPage: React.FC = () => {
                         color: '#0f172a',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: '0.35rem',
+                        gap: '0.5rem',
                       }}
                     >
                       <div>
-                        <b>Built-in WhatsApp Bridge:</b> Runs automatically inside Zamzam Foods on port 3005. Click <b>Link WhatsApp (Scan QR)</b> or <b>Refresh Status</b> after a few seconds.
+                        <b>Built-in WhatsApp Bridge:</b> Runs automatically inside Zamzam Foods on port 3005. Scan the QR code OR use an <b>8-digit phone pairing code</b> below (no camera needed).
                       </div>
-                      <div style={{ color: '#64748b', fontSize: '0.78rem', lineHeight: '1.4' }}>
-                        Scan the QR code from <b>WhatsApp &rarr; Linked Devices</b> on your phone. Your session is saved locally across restarts.
-                      </div>
+                      <form
+                        onSubmit={handleRequestPairingCode}
+                        style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}
+                      >
+                        <input
+                          type="text"
+                          value={pairingPhoneInput}
+                          onChange={(e) => setPairingPhoneInput(e.target.value)}
+                          placeholder="WhatsApp Phone (e.g. 9847012345)"
+                          style={{
+                            flex: '1 1 200px',
+                            maxWidth: '250px',
+                            padding: '0.4rem 0.65rem',
+                            borderRadius: '6px',
+                            border: '1px solid #fca5a5',
+                            fontSize: '0.8rem',
+                            backgroundColor: '#ffffff',
+                          }}
+                        />
+                        <button
+                          type="submit"
+                          disabled={bridgeActionBusy !== null}
+                          style={{
+                            padding: '0.4rem 0.85rem',
+                            borderRadius: '6px',
+                            border: 'none',
+                            backgroundColor: '#dc2626',
+                            color: '#ffffff',
+                            fontWeight: 700,
+                            fontSize: '0.8rem',
+                            cursor: bridgeActionBusy === 'pair' ? 'wait' : 'pointer',
+                          }}
+                        >
+                          {bridgeActionBusy === 'pair' ? 'Generating Code...' : 'Get 8-Digit Code'}
+                        </button>
+                      </form>
+                      {pairingError && (
+                        <div style={{ color: '#b91c1c', fontWeight: 600, fontSize: '0.78rem' }}>
+                          {pairingError}
+                        </div>
+                      )}
+                      {pairingCodeValue && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.75rem',
+                            flexWrap: 'wrap',
+                            padding: '0.55rem 0.85rem',
+                            backgroundColor: '#ffffff',
+                            border: '1px solid #dc2626',
+                            borderRadius: '8px',
+                          }}
+                        >
+                          <span style={{ fontFamily: 'monospace', fontSize: '1.25rem', fontWeight: 800, color: '#b91c1c', letterSpacing: '0.15em' }}>
+                            {pairingCodeValue}
+                          </span>
+                          <span style={{ fontSize: '0.76rem', color: '#475569' }}>
+                            Open WhatsApp on phone &rarr; <b>Linked Devices</b> &rarr; <b>Link with phone number instead</b> &rarr; enter this code.
+                          </span>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

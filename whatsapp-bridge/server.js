@@ -189,6 +189,8 @@ let client = null;
 let clientReady = false;
 let latestQrText = null;
 let latestQrImage = null;
+let latestPairingCode = null;
+let pairingPhone = null;
 let clientInfo = null;
 let stepStatus = 'Initializing Chromium browser...';
 let lastError = null;
@@ -307,7 +309,7 @@ function createClient(version, customClientId) {
     authOptions.clientId = customClientId;
   }
 
-  const newClient = new Client({
+  const clientConfig = {
     authStrategy: new SafeLocalAuth(authOptions),
     // Give slower Windows laptops / cold starts up to 2 minutes before timing out auth restore
     authTimeoutMs: 120000,
@@ -321,7 +323,14 @@ function createClient(version, customClientId) {
       userAgent:
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
     },
-  });
+  };
+  if (pairingPhone) {
+    clientConfig.pairWithPhoneNumber = {
+      phoneNumber: pairingPhone,
+      showNotification: true,
+    };
+  }
+  const newClient = new Client(clientConfig);
 
   attachClientListeners(newClient);
   return newClient;
@@ -335,7 +344,9 @@ function attachClientListeners(targetClient) {
   });
 
   targetClient.on('qr', async (qr) => {
+    if (pairingPhone) return; // In pairing-code mode, avoid overwriting screen with QR
     latestQrText = qr;
+    latestPairingCode = null;
     clientReady = false;
     clientInfo = null;
     stepStatus = 'QR Code Ready for Scanning';
@@ -354,10 +365,24 @@ function attachClientListeners(targetClient) {
     qrcodeTerminal.generate(qr, { small: true });
   });
 
+  targetClient.on('code', (code) => {
+    latestPairingCode = code;
+    latestQrText = null;
+    latestQrImage = null;
+    clientReady = false;
+    clientInfo = null;
+    stepStatus = '8-Digit Pairing Code Ready — Enter on Phone';
+    console.log(`\n======================================================`);
+    console.log(`🔑 WHATSAPP 8-DIGIT PAIRING CODE (${pairingPhone || 'phone'}): ${code}`);
+    console.log(`======================================================\n`);
+  });
+
   targetClient.on('ready', () => {
     clientReady = true;
     latestQrText = null;
     latestQrImage = null;
+    latestPairingCode = null;
+    pairingPhone = null;
     clientInfo = targetClient.info;
     stepStatus = 'Connected & Active';
 
@@ -369,6 +394,8 @@ function attachClientListeners(targetClient) {
   });
 
   targetClient.on('authenticated', () => {
+    latestPairingCode = null;
+    pairingPhone = null;
     stepStatus = 'Authenticated. Finalizing session...';
     console.log('🔐 WhatsApp Session authenticated successfully.');
   });
@@ -564,6 +591,8 @@ async function resetWhatsAppSession() {
     clientReady = false;
     latestQrText = null;
     latestQrImage = null;
+    latestPairingCode = null;
+    pairingPhone = null;
     clientInfo = null;
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
@@ -627,6 +656,13 @@ function formatChatId(phone) {
   return `${digits}@c.us`;
 }
 
+// Normalize international phone digits for WhatsApp pairing code
+function normalizePairingPhone(raw) {
+  let digits = String(raw || '').replace(/\D/g, '').replace(/^0+/, '');
+  if (digits.length === 10) digits = `91${digits}`;
+  return digits.length >= 11 ? digits : null;
+}
+
 // API Routes
 
 // QR and Dashboard Web Page renderer
@@ -636,6 +672,8 @@ function renderQrPage(req, res) {
       status: 'ok',
       connected: clientReady,
       hasQr: Boolean(latestQrImage),
+      pairingCode: latestPairingCode,
+      pairingPhone,
       stepStatus,
     });
   }
@@ -672,6 +710,47 @@ function renderQrPage(req, res) {
     `);
   }
 
+  if (latestPairingCode) {
+    const formattedCode = latestPairingCode.length === 8
+      ? `${latestPairingCode.slice(0, 4)}-${latestPairingCode.slice(4)}`
+      : latestPairingCode;
+    return res.status(200).send(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Zamzam WhatsApp Bridge - Pairing Code</title>
+          <meta http-equiv="refresh" content="6">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <style>
+            body { font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #0f172a; color: #fff; text-align: center; padding: 20px 10px; }
+            .box { background: #1e293b; padding: 2rem; border-radius: 16px; border: 1px solid #334155; max-width: 440px; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5); }
+            .code-box { font-family: monospace; font-size: 2.2rem; font-weight: 800; letter-spacing: 0.18em; background: #fff; color: #b91c1c; padding: 14px 20px; border-radius: 12px; margin: 1rem 0; border: 3px solid #dc2626; user-select: all; }
+            p { color: #94a3b8; font-size: 0.9rem; line-height: 1.4; }
+            ol { text-align: left; font-size: 0.85rem; color: #cbd5e1; padding-left: 1.2rem; }
+            .btn-reset { display: inline-block; margin-top: 10px; padding: 8px 14px; background: #ef4444; color: #fff; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 0.82rem; border: none; cursor: pointer; }
+          </style>
+        </head>
+        <body>
+          <div class="box">
+            <h2 style="margin: 0 0 0.4rem 0;">🔑 Link with Phone Number</h2>
+            <p>Pairing code for <b>+${pairingPhone || ''}</b> (no camera needed):</p>
+            <div class="code-box">${formattedCode}</div>
+            <ol>
+              <li>Open <b>WhatsApp</b> on your phone</li>
+              <li>Tap <b>Linked Devices → Link a Device</b></li>
+              <li>Tap <b>"Link with phone number instead"</b> at the bottom</li>
+              <li>Type the 8-character code above</li>
+            </ol>
+            <div style="margin-top: 16px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+              <a href="/cancel-pair-code" class="btn-reset" style="background: #2563eb;">📷 Use QR Code Instead</a>
+              <a href="/reset" class="btn-reset" onclick="return confirm('Reset session and start fresh?');">🗑️ Remove &amp; Reset</a>
+            </div>
+          </div>
+        </body>
+      </html>
+    `);
+  }
+
   if (!latestQrImage) {
     return res.status(200).send(`
       <!DOCTYPE html>
@@ -682,21 +761,31 @@ function renderQrPage(req, res) {
           <meta name="viewport" content="width=device-width, initial-scale=1">
           <style>
             body { font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #0f172a; color: #fff; text-align: center; padding: 20px; }
-            .box { background: #1e293b; padding: 2.5rem; border-radius: 16px; border: 1px solid #334155; max-width: 440px; }
+            .box { background: #1e293b; padding: 2.2rem; border-radius: 16px; border: 1px solid #334155; max-width: 440px; }
             .status-badge { display: inline-block; padding: 6px 14px; background: #334155; border-radius: 999px; font-size: 0.85rem; color: #38bdf8; margin: 10px 0; font-family: monospace; }
             .spinner { width: 36px; height: 36px; border: 3px solid #334155; border-top-color: #38bdf8; border-radius: 50%; animation: spin 1s linear infinite; margin: 0 auto 1rem; }
             @keyframes spin { to { transform: rotate(360deg); } }
-            .btn-reset { display: inline-block; margin-top: 15px; padding: 8px 16px; background: #dc2626; color: #fff; text-decoration: none; border-radius: 8px; font-size: 0.85rem; }
+            .btn-reset { display: inline-block; margin-top: 12px; padding: 8px 14px; background: #dc2626; color: #fff; text-decoration: none; border-radius: 8px; font-size: 0.82rem; font-weight: 600; border: none; cursor: pointer; }
+            .pair-card { margin-top: 16px; padding: 12px; background: #0f172a; border-radius: 10px; border: 1px solid #334155; text-align: left; }
+            .pair-row { display: flex; gap: 6px; margin-top: 8px; }
+            input[type="text"] { flex: 1; padding: 8px 10px; border-radius: 6px; border: 1px solid #475569; background: #1e293b; color: #fff; font-size: 0.85rem; }
           </style>
         </head>
         <body>
           <div class="box">
             <div class="spinner"></div>
-            <h2 style="margin: 0;">⏳ Generating QR Code...</h2>
+            <h2 style="margin: 0;">⏳ Connecting WhatsApp...</h2>
             <div class="status-badge">${stepStatus}</div>
-            <p style="color: #94a3b8; font-size: 0.9rem;">Starting Chromium browser & preparing WhatsApp Web.<br/>This page will auto-refresh every 3s.</p>
+            <p style="color: #94a3b8; font-size: 0.9rem;">Starting Chromium browser &amp; preparing WhatsApp Web.<br/>This page auto-refreshes every 3s.</p>
             ${lastError ? `<p style="color: #f87171; font-size: 0.8rem; background: #450a0a; padding: 8px; border-radius: 8px;">⚠️ ${lastError}</p>` : ''}
-            <div style="margin-top: 20px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+            <form class="pair-card" action="/pair-code" method="GET">
+              <div style="font-size: 0.8rem; font-weight: 700; color: #e2e8f0;">🔑 No Camera? Link with 8-Digit Code:</div>
+              <div class="pair-row">
+                <input type="text" name="phone" value="${pairingPhone || ''}" placeholder="WhatsApp Number (e.g. 9847012345)" required />
+                <button type="submit" class="btn-reset" style="margin-top: 0; background: #dc2626;">Get Code</button>
+              </div>
+            </form>
+            <div style="margin-top: 16px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
               <a href="/reconnect" class="btn-reset" style="background: #2563eb;">🔄 Reconnect Saved</a>
               <a href="/reset" class="btn-reset" onclick="return confirm('Remove current session and get a fresh QR code?');">🗑️ Remove &amp; Connect New</a>
             </div>
@@ -734,6 +823,13 @@ function renderQrPage(req, res) {
             <li>Tap <b>Linked Devices</b> (or 3 dots &gt; Linked Devices)</li>
             <li>Tap <b>Link a Device</b> and point camera here</li>
           </ol>
+          <div class="trouble-box">
+            <strong style="color: #e2e8f0;">🔑 Link Without Camera (8-Digit Phone Code):</strong>
+            <form action="/pair-code" method="GET" style="display: flex; gap: 6px; margin-top: 8px;">
+              <input type="text" name="phone" placeholder="WhatsApp Number (e.g. 9847012345)" required style="flex: 1; padding: 7px 10px; border-radius: 6px; border: 1px solid #475569; background: #1e293b; color: #fff; font-size: 0.82rem;" />
+              <button type="submit" class="btn-reset" style="margin-top: 0; border: none; cursor: pointer;">Get Code</button>
+            </form>
+          </div>
           <div class="trouble-box">
             <strong style="color: #fbbf24;">⚠️ Phone says "Can't link new devices right now"?</strong>
             <ul style="padding-left: 1.2rem; margin: 6px 0;">
@@ -781,6 +877,79 @@ app.post('/reset', (req, res) => {
   res.json({ success: true, message: 'WhatsApp session reset initiated.' });
 });
 
+app.get('/pair-code', async (req, res) => {
+  const normalized = normalizePairingPhone(req.query.phone);
+  if (!normalized) {
+    return res.redirect('/qr');
+  }
+  pairingPhone = normalized;
+  latestPairingCode = null;
+  if (clientReady) return res.redirect('/qr');
+  if (client && client.pupPage && latestQrText) {
+    try {
+      const code = await withPromiseTimeout(client.requestPairingCode(normalized, true), 20000, 'Pairing code request');
+      latestPairingCode = code;
+      stepStatus = '8-Digit Pairing Code Ready — Enter on Phone';
+      return res.redirect('/qr');
+    } catch (err) {
+      console.warn('Direct requestPairingCode fallback to reconnect:', err.message);
+    }
+  }
+  void reconnectWhatsAppSession();
+  res.redirect('/qr');
+});
+
+app.get('/cancel-pair-code', (req, res) => {
+  pairingPhone = null;
+  latestPairingCode = null;
+  if (client && client.pupPage) {
+    void client.cancelPairingCode().catch(() => {});
+  }
+  res.redirect('/qr');
+});
+
+app.post('/api/pair-code', async (req, res) => {
+  try {
+    if (clientReady) {
+      return res.json({ success: true, alreadyConnected: true });
+    }
+    const normalized = normalizePairingPhone(req.body?.phone);
+    if (!normalized) {
+      return res.status(400).json({ success: false, error: 'Enter a valid 10-digit or international WhatsApp number.' });
+    }
+    pairingPhone = normalized;
+    latestPairingCode = null;
+    if (client && client.pupPage && latestQrText) {
+      try {
+        const code = await withPromiseTimeout(client.requestPairingCode(normalized, true), 20000, 'Pairing code request');
+        latestPairingCode = code;
+        stepStatus = '8-Digit Pairing Code Ready — Enter on Phone';
+        return res.json({
+          success: true,
+          code,
+          formattedCode: code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code,
+          phone: normalized,
+        });
+      } catch (err) {
+        console.warn('Direct /api/pair-code fallback to reconnect:', err.message);
+      }
+    }
+    void reconnectWhatsAppSession();
+    return res.json({ success: true, pending: true, phone: normalized });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/cancel-pair-code', (req, res) => {
+  pairingPhone = null;
+  latestPairingCode = null;
+  if (client && client.pupPage) {
+    void client.cancelPairingCode().catch(() => {});
+  }
+  res.json({ success: true });
+});
+
 app.post('/api/reset', (req, res) => {
   void resetWhatsAppSession();
   res.json({ success: true, message: 'WhatsApp session reset initiated.' });
@@ -802,6 +971,8 @@ app.get('/status', (req, res) => {
   res.json({
     connected: clientReady,
     hasQr: Boolean(latestQrImage),
+    pairingCode: latestPairingCode,
+    pairingPhone,
     stepStatus,
     lastError,
     pendingOrdersCount: incomingOrdersQueue.length,
