@@ -255,8 +255,8 @@ def update_order_service(
         old_total = order.total_amount
         old_driver = order.driver.user.get_full_name() if (order.driver and order.driver.user) else "Unassigned"
 
-        if customer_id is not None:
-            order.customer_id = customer_id
+        if customer_id is not None and str(customer_id) != str(order.customer_id):
+            raise ValueError("Cannot change the customer on an existing order. Delete and recreate the order instead.")
         if order_date is not None:
             order.order_date = order_date
         if order_number is not None and str(order_number).strip():

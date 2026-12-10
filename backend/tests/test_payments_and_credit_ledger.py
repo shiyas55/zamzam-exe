@@ -283,3 +283,150 @@ class PaymentAndCreditLedgerTests(APITestCase):
             bal = self.client.get(f"/api/v1/customers/balances-for-date/?date={day}")
             self.assertEqual(bal.status_code, status.HTTP_200_OK)
             self.assertEqual(Decimal(bal.data[str(self.shop.id)]), Decimal("1500.00"), f"Mismatch on {day}")
+
+        # Verify clean deletion leaves no orphaned CREDIT_SALE or ghost deletion ADJUSTMENT
+        self.assertEqual(
+            CreditTransaction.objects.filter(customer=self.shop, transaction_type=CreditTransaction.TransactionType.CREDIT_SALE, reference_order__isnull=True).count(),
+            0,
+        )
+        self.assertFalse(
+            CreditTransaction.objects.filter(customer=self.shop, notes__icontains="was deleted").exists()
+        )
+
+    def test_deleting_earlier_order_shifts_later_order_balance_and_preserves_carryover(self):
+        """Deleting an earlier order when later orders exist must shift later balance_after and keep balances exact."""
+        self.client.force_authenticate(user=self.owner)
+        self.client.post(f"/api/v1/customers/{self.shop.id}/set-balance/", {
+            "balance": "1500.00",
+            "date": "2026-12-08",
+        }, format="json")
+
+        o1 = self.client.post("/api/v1/orders/", {
+            "customer_id": str(self.shop.id),
+            "order_date": "2026-12-09",
+            "items": [{"product_id": str(self.product.id), "quantity": 20}],  # 700.00
+        }, format="json").data["id"]
+
+        o2 = self.client.post("/api/v1/orders/", {
+            "customer_id": str(self.shop.id),
+            "order_date": "2026-12-10",
+            "items": [{"product_id": str(self.product.id), "quantity": 10}],  # 350.00
+        }, format="json").data["id"]
+
+        self.assertEqual(self.client.delete(f"/api/v1/orders/{o1}/").status_code, status.HTTP_204_NO_CONTENT)
+        self.shop.refresh_from_db()
+        self.assertEqual(self.shop.current_balance, Decimal("1850.00"))
+
+        o2_tx = CreditTransaction.objects.get(reference_order_id=o2, transaction_type=CreditTransaction.TransactionType.CREDIT_SALE)
+        self.assertEqual(o2_tx.balance_after, Decimal("1850.00"))
+        self.assertEqual(o2_tx.balance_before, Decimal("1500.00"))
+
+        for day, expected in [
+            ("2026-12-08", "1500.00"),
+            ("2026-12-09", "1500.00"),
+            ("2026-12-10", "1500.00"),
+            ("2026-12-11", "1850.00"),
+        ]:
+            bal = self.client.get(f"/api/v1/customers/balances-for-date/?date={day}")
+            self.assertEqual(Decimal(bal.data[str(self.shop.id)]), Decimal(expected), f"Mismatch on {day}")
+
+    def test_edit_order_blocks_customer_change_and_syncs_item_expense_changes(self):
+        """Editing an order rejects switching customer_id and keeps ledger accurate on item/discount edits."""
+        self.client.force_authenticate(user=self.owner)
+        other_shop = Customer.objects.create(name="Other Shop", phone="9847100001", address="Town", route=self.route)
+
+        o_res = self.client.post("/api/v1/orders/", {
+            "customer_id": str(self.shop.id),
+            "order_date": "2026-12-09",
+            "items": [{"product_id": str(self.product.id), "quantity": 10}],  # 350.00
+        }, format="json")
+        self.assertEqual(o_res.status_code, status.HTTP_201_CREATED)
+        order_id = o_res.data["id"]
+
+        bad_patch = self.client.patch(f"/api/v1/orders/{order_id}/", {
+            "customer_id": str(other_shop.id),
+        }, format="json")
+        self.assertEqual(bad_patch.status_code, status.HTTP_400_BAD_REQUEST)
+
+        ok_patch = self.client.patch(f"/api/v1/orders/{order_id}/", {
+            "items": [{"product_id": str(self.product.id), "quantity": 15}],
+            "shop_expense": "25.00",  # 525 - 25 = 500.00
+        }, format="json")
+        self.assertEqual(ok_patch.status_code, status.HTTP_200_OK)
+
+        self.shop.refresh_from_db()
+        other_shop.refresh_from_db()
+        self.assertEqual(self.shop.current_balance, Decimal("500.00"))
+        self.assertEqual(other_shop.current_balance, Decimal("0.00"))
+        bal = self.client.get("/api/v1/customers/balances-for-date/?date=2026-12-10")
+        self.assertEqual(Decimal(bal.data[str(self.shop.id)]), Decimal("500.00"))
+
+    def test_new_customer_opening_balance_and_payment_reversal_carryover(self):
+        """New shop with opening_balance shows Pre Due before first order; payment reversal restores next-day due."""
+        from django.utils import timezone
+        import datetime
+        self.client.force_authenticate(user=self.owner)
+
+        cust_res = self.client.post("/api/v1/customers/", {
+            "name": "Fresh Shop",
+            "phone": "9847100099",
+            "address": "Main Rd",
+            "route": str(self.route.id),
+            "opening_balance": "1250.00",
+        }, format="json")
+        self.assertEqual(cust_res.status_code, status.HTTP_201_CREATED)
+        cust_id = cust_res.data["id"]
+
+        today = timezone.localdate()
+        tomorrow = today + datetime.timedelta(days=1)
+
+        bal_today = self.client.get(f"/api/v1/customers/balances-for-date/?date={today.isoformat()}")
+        self.assertEqual(Decimal(bal_today.data[cust_id]), Decimal("1250.00"))
+
+        pay_res = self.client.post("/api/v1/payments/", {
+            "customer_id": cust_id,
+            "amount": "250.00",
+            "payment_method": "CASH",
+        }, format="json")
+        self.assertEqual(pay_res.status_code, status.HTTP_201_CREATED)
+        pay_id = pay_res.data["id"]
+
+        bal_tmrw = self.client.get(f"/api/v1/customers/balances-for-date/?date={tomorrow.isoformat()}")
+        self.assertEqual(Decimal(bal_tmrw.data[cust_id]), Decimal("1000.00"))
+
+        rev_res = self.client.post(f"/api/v1/payments/{pay_id}/reverse/", {"reason": "Wrong entry"}, format="json")
+        self.assertEqual(rev_res.status_code, status.HTTP_200_OK)
+
+        bal_tmrw_after = self.client.get(f"/api/v1/customers/balances-for-date/?date={tomorrow.isoformat()}")
+        self.assertEqual(Decimal(bal_tmrw_after.data[cust_id]), Decimal("1250.00"))
+
+    def test_legacy_deleted_order_adjustment_still_computes_exact_carryover(self):
+        """Old backups containing orphaned CREDIT_SALE + 'Order #... was deleted' still produce exact carryover."""
+        import datetime, zoneinfo
+        from django.utils import timezone
+        self.client.force_authenticate(user=self.owner)
+        kolkata = zoneinfo.ZoneInfo("Asia/Kolkata")
+
+        self.client.post(f"/api/v1/customers/{self.shop.id}/set-balance/", {
+            "balance": "1500.00",
+            "date": "2026-12-08",
+        }, format="json")
+        CreditTransaction.objects.create(
+            customer=self.shop,
+            transaction_type=CreditTransaction.TransactionType.CREDIT_SALE,
+            amount=Decimal("900.00"),
+            balance_after=Decimal("2400.00"),
+            notes="Credit sale for order #ORD-20261209-9999",
+            created_at=timezone.make_aware(datetime.datetime(2026, 12, 9, 14, 0), kolkata),
+        )
+        CreditTransaction.objects.create(
+            customer=self.shop,
+            transaction_type=CreditTransaction.TransactionType.ADJUSTMENT,
+            amount=Decimal("-900.00"),
+            balance_after=Decimal("1500.00"),
+            notes="Order #ORD-20261209-9999 was deleted",
+            created_at=timezone.make_aware(datetime.datetime(2026, 12, 9, 22, 0), kolkata),
+        )
+
+        bal = self.client.get("/api/v1/customers/balances-for-date/?date=2026-12-10")
+        self.assertEqual(Decimal(bal.data[str(self.shop.id)]), Decimal("1500.00"))

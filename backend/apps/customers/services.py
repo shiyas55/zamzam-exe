@@ -224,6 +224,7 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
         created_at__date__lt=target_date,
     ).values("customer_id", "created_at", "amount", "notes")
     adjs_by_cust = {}
+    adjs_before_target_all = {}
     for row in adjs_qs:
         cid = row["customer_id"]
         notes = row.get("notes") or ""
@@ -234,10 +235,22 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
             if not (eo_sale_ts and deleted_order_ts and deleted_order_ts < eo_sale_ts):
                 continue
 
+        adjs_before_target_all[cid] = adjs_before_target_all.get(cid, Decimal("0.00")) + row["amount"]
         f_date = first_order_dates.get(cid)
+        eo_sale_ts = earliest_sale_created_at.get(cid)
         adj_date = timezone.localdate(row["created_at"])
-        if f_date is None or adj_date > f_date:
+        if f_date is None or adj_date > f_date or (eo_sale_ts and row["created_at"] > eo_sale_ts):
             adjs_by_cust[cid] = adjs_by_cust.get(cid, Decimal("0.00")) + row["amount"]
+
+    # 6. Opening balance entries created at customer registration (for customers with 0 orders yet)
+    opening_entries_by_cust = {}
+    for row in CreditTransaction.objects.filter(
+        customer_id__in=cust_ids,
+        transaction_type=CreditTransaction.TransactionType.OPENING_BALANCE,
+    ).values("customer_id", "created_at", "amount"):
+        if timezone.localdate(row["created_at"]) <= target_date:
+            cid = row["customer_id"]
+            opening_entries_by_cust[cid] = opening_entries_by_cust.get(cid, Decimal("0.00")) + row["amount"]
 
     results = {}
     for c in customers:
@@ -262,12 +275,19 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
             results[cid_str] = str(init_bal.quantize(Decimal("0.01")))
             continue
 
-        # If target_date is strictly before the first order ever existed, balance is 0.00
+        # If target_date is strictly before the first order ever existed, use any pre-order ledger activity before target_date
         if f_date and f_date > target_date:
-            results[cid_str] = "0.00"
+            pre_opening = (
+                opening_entries_by_cust.get(cid, Decimal("0.00"))
+                - payments_by_cust.get(cid, Decimal("0.00"))
+                + adjs_before_target_all.get(cid, Decimal("0.00"))
+            )
+            if pre_opening < Decimal("0.00"):
+                pre_opening = Decimal("0.00")
+            results[cid_str] = str(pre_opening.quantize(Decimal("0.01")))
             continue
 
-        init_bal = initial_balances.get(cid, Decimal("0.00"))
+        init_bal = opening_entries_by_cust.get(cid, Decimal("0.00")) if f_date is None else initial_balances.get(cid, Decimal("0.00"))
         orders_sum = orders_by_cust.get(cid, Decimal("0.00"))
         payments_sum = payments_by_cust.get(cid, Decimal("0.00"))
         adjs_sum = adjs_by_cust.get(cid, Decimal("0.00"))

@@ -97,24 +97,48 @@ class OrderViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         with transaction.atomic():
+            from django.db.models import F
+            from apps.common.audit import log_activity
             from apps.credits.models import CreditTransaction
             from apps.customers.models import Customer
+
+            order_number = instance.order_number
+            order_id = instance.id
+            actor = self.request.user if (self.request and self.request.user and self.request.user.is_authenticated) else None
+
             sale_tx = CreditTransaction.objects.filter(
                 reference_order=instance,
-                transaction_type=CreditTransaction.TransactionType.CREDIT_SALE
+                transaction_type=CreditTransaction.TransactionType.CREDIT_SALE,
             ).first()
-            if sale_tx and instance.total_amount > Decimal("0.00"):
+            if sale_tx:
+                refund_amt = Decimal(str(sale_tx.amount)).quantize(Decimal("0.01"))
                 customer = Customer.objects.select_for_update().get(id=instance.customer_id)
-                new_bal = (customer.current_balance - instance.total_amount).quantize(Decimal("0.01"))
+                new_bal = (customer.current_balance - refund_amt).quantize(Decimal("0.01"))
                 customer.current_balance = new_bal
                 customer.save(update_fields=["current_balance", "updated_at"])
-                CreditTransaction.objects.create(
-                    customer=customer,
-                    transaction_type=CreditTransaction.TransactionType.ADJUSTMENT,
-                    amount=-instance.total_amount,
-                    balance_after=new_bal,
-                    notes=f"Order #{instance.order_number} was deleted",
-                    recorded_by=self.request.user if (self.request and self.request.user and self.request.user.is_authenticated) else None,
+
+                # Keep subsequent credit ledger balance_after snapshots consistent after removing this sale
+                if refund_amt != Decimal("0.00"):
+                    CreditTransaction.objects.filter(
+                        customer=customer,
+                        created_at__gt=sale_tx.created_at,
+                        balance_after__isnull=False,
+                    ).update(balance_after=F("balance_after") - refund_amt)
+
+                sale_tx.delete()
+                log_activity(
+                    user=actor,
+                    action="DELETED",
+                    entity_type="ORDER",
+                    entity_id=order_id,
+                    entity_name=f"Order #{order_number}",
+                    summary=f"Deleted order #{order_number} (₹{refund_amt}) for {customer.name}. New Bal: ₹{new_bal}",
+                    details={
+                        "order_number": order_number,
+                        "customer": customer.name,
+                        "refunded_amount": str(refund_amt),
+                        "new_balance": str(new_bal),
+                    },
                 )
             instance.delete()
         
