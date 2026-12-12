@@ -204,12 +204,16 @@ let incomingOrdersQueue = [];
 // Fallback WhatsApp Web version if dynamic lookup fails
 const FALLBACK_WA_VERSION = '2.3000.1051690951-alpha';
 let currentWaVersion = FALLBACK_WA_VERSION;
+let waVersionCachedAt = 0;
 
-// Dynamically fetch current active WhatsApp Web version from WPPConnect repository
+// Dynamically fetch current active WhatsApp Web version from WPPConnect repository (cached 6h)
 async function resolveLatestWaVersion() {
+  if (waVersionCachedAt && Date.now() - waVersionCachedAt < 6 * 3600 * 1000) {
+    return currentWaVersion;
+  }
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
+    const timer = setTimeout(() => controller.abort(), 2000);
     const res = await fetch('https://raw.githubusercontent.com/wppconnect-team/wa-version/main/versions.json', {
       signal: controller.signal,
     });
@@ -219,12 +223,14 @@ async function resolveLatestWaVersion() {
       if (data && data.currentVersion) {
         console.log(`[WhatsApp] Dynamically resolved latest Web Version: ${data.currentVersion}`);
         currentWaVersion = data.currentVersion;
+        waVersionCachedAt = Date.now();
         return data.currentVersion;
       }
     }
   } catch (err) {
     console.warn(`[WhatsApp] Web version lookup note: ${err.message}. Using stable version: ${FALLBACK_WA_VERSION}`);
   }
+  waVersionCachedAt = Date.now();
   currentWaVersion = FALLBACK_WA_VERSION;
   return FALLBACK_WA_VERSION;
 }
@@ -638,12 +644,12 @@ async function resetWhatsAppSession() {
     } else {
       setActiveSessionClientId(`s${Date.now()}`);
     }
-
-    isStartingClient = false;
-    await startClientSession();
   } finally {
     isResetting = false;
   }
+
+  isStartingClient = false;
+  await startClientSession();
 }
 
 // Helper: Format phone number into WhatsApp chatId
@@ -757,7 +763,6 @@ function renderQrPage(req, res) {
       <html>
         <head>
           <title>Zamzam WhatsApp Bridge</title>
-          <meta http-equiv="refresh" content="3">
           <meta name="viewport" content="width=device-width, initial-scale=1">
           <style>
             body { font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #0f172a; color: #fff; text-align: center; padding: 20px; }
@@ -775,9 +780,9 @@ function renderQrPage(req, res) {
           <div class="box">
             <div class="spinner"></div>
             <h2 style="margin: 0;">⏳ Connecting WhatsApp...</h2>
-            <div class="status-badge">${stepStatus}</div>
-            <p style="color: #94a3b8; font-size: 0.9rem;">Starting Chromium browser &amp; preparing WhatsApp Web.<br/>This page auto-refreshes every 3s.</p>
-            ${lastError ? `<p style="color: #f87171; font-size: 0.8rem; background: #450a0a; padding: 8px; border-radius: 8px;">⚠️ ${lastError}</p>` : ''}
+            <div id="step-status" class="status-badge">${stepStatus}</div>
+            <p style="color: #94a3b8; font-size: 0.9rem;">Starting Chromium browser &amp; preparing WhatsApp Web.<br/>Screen updates automatically as soon as QR / Code is ready.</p>
+            <div id="err-box">${lastError ? `<p style="color: #f87171; font-size: 0.8rem; background: #450a0a; padding: 8px; border-radius: 8px;">⚠️ ${lastError}</p>` : ''}</div>
             <form class="pair-card" action="/pair-code" method="GET">
               <div style="font-size: 0.8rem; font-weight: 700; color: #e2e8f0;">🔑 No Camera? Link with 8-Digit Code:</div>
               <div class="pair-row">
@@ -790,6 +795,27 @@ function renderQrPage(req, res) {
               <a href="/reset" class="btn-reset" onclick="return confirm('Remove current session and get a fresh QR code?');">🗑️ Remove &amp; Connect New</a>
             </div>
           </div>
+          <script>
+            setInterval(async function() {
+              try {
+                const r = await fetch('/status');
+                if (!r.ok) return;
+                const s = await r.json();
+                if (s.connected || s.hasQr || s.pairingCode) {
+                  window.location.href = '/qr';
+                  return;
+                }
+                const el = document.getElementById('step-status');
+                if (el && s.stepStatus) el.textContent = s.stepStatus;
+                const eb = document.getElementById('err-box');
+                if (eb) {
+                  eb.innerHTML = s.lastError
+                    ? '<p style="color:#f87171;font-size:0.8rem;background:#450a0a;padding:8px;border-radius:8px;">⚠️ ' + s.lastError.replace(/</g, '&lt;') + '</p>'
+                    : '';
+                }
+              } catch {}
+            }, 1500);
+          </script>
         </body>
       </html>
     `);
@@ -800,7 +826,6 @@ function renderQrPage(req, res) {
     <html>
       <head>
         <title>Zamzam WhatsApp Bridge - Scan QR</title>
-        <meta http-equiv="refresh" content="15">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
           body { font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #0f172a; color: #fff; text-align: center; padding: 20px 10px; }
@@ -812,6 +837,18 @@ function renderQrPage(req, res) {
           .btn-reset { display: inline-block; margin-top: 10px; padding: 8px 16px; background: #ef4444; color: #fff; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 0.82rem; }
           .btn-reset:hover { background: #dc2626; }
         </style>
+        <script>
+          setInterval(async function() {
+            try {
+              const r = await fetch('/status');
+              if (!r.ok) return;
+              const s = await r.json();
+              if (s.connected || s.pairingCode || !s.hasQr) {
+                window.location.href = '/qr';
+              }
+            } catch {}
+          }, 2500);
+        </script>
       </head>
       <body>
         <div class="box">

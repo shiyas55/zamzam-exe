@@ -7900,6 +7900,7 @@ export const CreateOrderPage: React.FC = () => {
           rows={sortedOrderRows}
           initialRouteFilter={routeFilter}
           drivers={drivers}
+          getCustomerProductPrice={getProductPriceForCustomer}
         />
       )}
     </div>

@@ -68,6 +68,7 @@ interface RouteOrderSheetModalProps {
   rows: OrderRowData[];
   initialRouteFilter?: string;
   drivers?: Driver[];
+  getCustomerProductPrice?: (customerId: string, product: Product) => number;
 }
 
 export const RouteOrderSheetModal: React.FC<RouteOrderSheetModalProps> = ({
@@ -80,6 +81,7 @@ export const RouteOrderSheetModal: React.FC<RouteOrderSheetModalProps> = ({
   rows,
   initialRouteFilter = 'ALL',
   drivers = [],
+  getCustomerProductPrice,
 }) => {
   const { businessName, businessPhone, gstNumber, settings } = useSettings();
   const printSheetRef = useRef<HTMLDivElement>(null);
@@ -462,6 +464,22 @@ export const RouteOrderSheetModal: React.FC<RouteOrderSheetModalProps> = ({
     }
   };
 
+  // Resolve effective unit price for a specific shop + product (custom rate > catalog default)
+  const getShopProductUnitPrice = (customer: Customer, col: DynamicProductColumn): number => {
+    if (col.isCustom) return 0;
+    if (getCustomerProductPrice) {
+      const prodObj = products.find((x) => x.id === col.id);
+      if (prodObj) {
+        const livePrice = getCustomerProductPrice(String(customer.id), prodObj);
+        if (!isNaN(livePrice) && livePrice > 0) return livePrice;
+      }
+    }
+    const custRateRaw = customer.custom_prices?.[col.id];
+    const custRate = custRateRaw !== undefined ? parseFloat(String(custRateRaw)) : NaN;
+    if (!isNaN(custRate) && custRate > 0) return custRate;
+    return col.unitPrice || 0;
+  };
+
   // Calculations for Totals row (Dynamic Products + Custom Columns)
   const calculatedTotals = useMemo(() => {
     const productSums: Record<string, number> = {};
@@ -507,7 +525,7 @@ export const RouteOrderSheetModal: React.FC<RouteOrderSheetModalProps> = ({
           if (qty > 0) {
             productSums[p.id] = (productSums[p.id] || 0) + qty;
             totalPieces += qty;
-            const unitPrice = p.unitPrice || 0;
+            const unitPrice = getShopProductUnitPrice(c, p);
             rowBill += qty * unitPrice;
           }
         });
@@ -530,7 +548,7 @@ export const RouteOrderSheetModal: React.FC<RouteOrderSheetModalProps> = ({
       totalBalance,
       totalPieces,
     };
-  }, [printableShops, rowsByCustomerId, allDynamicProducts, sheetMode]);
+  }, [printableShops, rowsByCustomerId, allDynamicProducts, sheetMode, products, getCustomerProductPrice]);
 
   // Dynamic A4 single-page height & row calculation to prevent A4 over issue ("fix a4 over issus fix it")
   const a4PageHeightPx = useMemo(() => {
@@ -2588,7 +2606,7 @@ export const RouteOrderSheetModal: React.FC<RouteOrderSheetModalProps> = ({
                               const qty = parseInt(qStr || '0', 10) || 0;
                               productQuantities[p.id] = qty;
                               if (qty > 0) {
-                                rowBill += qty * (p.unitPrice || 0);
+                                rowBill += qty * getShopProductUnitPrice(customer, p);
                               }
                             });
 

@@ -71,7 +71,10 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
       if (field === 'product_id') {
         item.product_id = String(value);
         const p = products.find((prod) => prod.id === value);
-        if (p) item.unit_price = p.unit_price;
+        if (p) {
+          const customRate = order?.customer_details?.custom_prices?.[p.id];
+          item.unit_price = customRate && parseFloat(customRate) > 0 ? customRate : p.unit_price;
+        }
       } else if (field === 'quantity') {
         item.quantity = Math.max(1, Number(value) || 1);
       } else if (field === 'unit_price') {
@@ -84,9 +87,12 @@ export const EditOrderModal: React.FC<EditOrderModalProps> = ({ order, onClose, 
 
   const handleAddItem = () => {
     if (products.length === 0) return;
+    const firstProd = products[0];
+    const customRate = order?.customer_details?.custom_prices?.[firstProd.id];
+    const resolvedRate = customRate && parseFloat(customRate) > 0 ? customRate : firstProd.unit_price;
     setItems((prev) => [
       ...prev,
-      { product_id: products[0].id, quantity: 10, unit_price: products[0].unit_price },
+      { product_id: firstProd.id, quantity: 10, unit_price: resolvedRate },
     ]);
   };
 
