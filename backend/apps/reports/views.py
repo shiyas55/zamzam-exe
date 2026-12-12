@@ -10,7 +10,7 @@ from rest_framework import permissions, status
 from apps.common.permissions import IsManagerOrOwner
 from apps.customers.models import Customer
 from apps.routes.models import Route, Driver, DriverExpense
-from apps.orders.models import Order
+from apps.orders.models import Order, OrderItem
 from apps.deliveries.models import Delivery
 from apps.payments.models import Payment
 from apps.products.models import Product
@@ -303,6 +303,72 @@ class DashboardSummaryView(APIView):
             "staff_breakdown": staff_details_list,
         }
 
+        # 7-day daily trend ending at end_date (for Graph Sheet visual analytics)
+        trend_start = end_date - datetime.timedelta(days=6)
+        trend_days = [trend_start + datetime.timedelta(days=i) for i in range(7)]
+        trend_orders = {
+            row["order_date"]: row
+            for row in Order.objects.filter(
+                order_date__gte=trend_start,
+                order_date__lte=end_date,
+            )
+            .exclude(status=Order.Status.CANCELLED)
+            .values("order_date")
+            .annotate(total_sales=Sum("total_amount"), orders_count=Count("id"))
+        }
+        trend_payments_by_day = {}
+        for row in Payment.objects.filter(
+            received_at__date__gte=trend_start,
+            received_at__date__lte=end_date,
+            status=Payment.Status.COMPLETED,
+        ).values("received_at", "amount"):
+            d_local = timezone.localdate(row["received_at"])
+            trend_payments_by_day[d_local] = trend_payments_by_day.get(d_local, Decimal("0.00")) + (row["amount"] or Decimal("0.00"))
+
+        trend_expenses_by_day = {
+            row["date"]: row["total"] or Decimal("0.00")
+            for row in DriverExpense.objects.filter(
+                date__gte=trend_start,
+                date__lte=end_date,
+            )
+            .values("date")
+            .annotate(total=Sum("amount"))
+        }
+        daily_trend = []
+        for d_val in trend_days:
+            o_row = trend_orders.get(d_val, {})
+            d_sales = o_row.get("total_sales") or Decimal("0.00")
+            d_coll = trend_payments_by_day.get(d_val, Decimal("0.00"))
+            d_exp = trend_expenses_by_day.get(d_val, Decimal("0.00"))
+            daily_trend.append({
+                "date": str(d_val),
+                "label": d_val.strftime("%d %b"),
+                "sales": str(d_sales),
+                "collected": str(d_coll),
+                "expenses": str(d_exp),
+                "net_collection": str(d_coll - d_exp),
+                "orders_count": o_row.get("orders_count") or 0,
+            })
+
+        # Product volume & revenue breakdown for selected period
+        product_breakdown = [
+            {
+                "product_id": str(row["product_id"]),
+                "product_name": row["product__name"] or "Product",
+                "product_code": row["product__code"] or "",
+                "quantity": int(row["quantity"] or 0),
+                "revenue": str(row["revenue"] or Decimal("0.00")),
+            }
+            for row in OrderItem.objects.filter(
+                order__order_date__gte=start_date,
+                order__order_date__lte=end_date,
+            )
+            .exclude(order__status=Order.Status.CANCELLED)
+            .values("product_id", "product__name", "product__code")
+            .annotate(quantity=Sum("quantity"), revenue=Sum("subtotal"))
+            .order_by("-revenue")
+        ]
+
         data = {
             "role": user.role,
             "date": str(start_date) if start_date == end_date else f"{start_date} to {end_date}",
@@ -337,6 +403,8 @@ class DashboardSummaryView(APIView):
             "staff_gpay_paid": str(staff_gpay_paid),
             "staff_total_paid": str(total_staff_paid),
             "staff_net_due": str(staff_net_due),
+            "daily_trend": daily_trend,
+            "product_breakdown": product_breakdown,
         }
 
         resp = Response(data)

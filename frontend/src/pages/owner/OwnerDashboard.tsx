@@ -4,6 +4,7 @@ import { reportService, DateFilterParams } from '../../services/reportService';
 import { DashboardSummary, DatePreset } from '../../types';
 import { formatCurrency } from '../../utils/formatters';
 import { BRAND_CONFIG } from '../../config/brandConfig';
+import { OwnerGraphSheet } from '../../components/OwnerGraphSheet';
 
 import {
   TrendingUp,
@@ -971,6 +972,8 @@ export const OwnerDashboard: React.FC = () => {
           </div>
 
           {/* Route-by-Route Breakdown Table */}
+          <OwnerGraphSheet data={data} />
+
           <div style={{ marginBottom: '2rem' }}>
             <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '1rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <MapPin size={20} color="var(--primary)" />

@@ -507,6 +507,23 @@ export interface DashboardSummary {
     completed_deliveries?: number;
     not_delivered_count?: number;
   }>;
+  // Graph Sheet data
+  daily_trend?: Array<{
+    date: string;
+    label: string;
+    sales: string;
+    collected: string;
+    expenses: string;
+    net_collection: string;
+    orders_count: number;
+  }>;
+  product_breakdown?: Array<{
+    product_id: string;
+    product_name: string;
+    product_code: string;
+    quantity: number;
+    revenue: string;
+  }>;
   // Staff Attendance & Wages
   staff_summary?: {
     total_staff: number;
