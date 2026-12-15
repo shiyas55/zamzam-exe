@@ -27,6 +27,7 @@ import {
   Sun,
   Sunrise,
   Lock,
+  Unlock,
   ExternalLink,
   Smartphone,
   Edit,
@@ -62,6 +63,14 @@ import { draftOrderStorage } from '../../utils/draftOrderStorage';
 import { BulkSendWhatsAppBillsModal, BulkBillItem } from '../../components/BulkSendWhatsAppBillsModal';
 import { BulkSendWhatsAppReminderModal, PendingCustomerReminderItem } from '../../components/BulkSendWhatsAppReminderModal';
 import { RouteOrderSheetModal } from '../../components/RouteOrderSheetModal';
+import {
+  isSortOrderLocked,
+  setSortOrderLocked,
+  getDefaultNewShopStopOrder,
+  parseCustomerStopNote,
+  updateCustomerStopNote,
+} from '../../utils/sortOrderLock';
+export { updateCustomerStopNote };
 
 export interface WhatsAppCustomerContext {
   id: string;
@@ -103,17 +112,6 @@ export interface OrderRow {
   submittedAt?: string;
   customerCreatedAt?: string;
   hasExistingOrders?: boolean;
-}
-
-export function updateCustomerStopNote(currentNotes: string | undefined | null, newStop: number | null): string {
-  const notesStr = (currentNotes || '').trim();
-  const stopTagRegex = /\[(?:Stop|Order)\s*#?\s*\d+\]/gi;
-  const cleanNotes = notesStr.replace(stopTagRegex, '').replace(/\s{2,}/g, ' ').trim();
-  if (newStop === null || newStop === undefined || isNaN(newStop) || newStop <= 0) {
-    return cleanNotes;
-  }
-  const tag = `[Stop #${newStop}]`;
-  return cleanNotes ? `${tag} ${cleanNotes}` : tag;
 }
 
 export const CreateOrderPage: React.FC = () => {
@@ -187,16 +185,14 @@ export const CreateOrderPage: React.FC = () => {
       hasCustom = customOrderSaved ? JSON.parse(customOrderSaved).length > 0 : false;
     } catch {}
 
-    // If an order is already established on the page (CUSTOM), always preserve it!
-    if (hasCustom && saved !== 'NAME_ASC' && saved !== 'SHOP_CREATE_ASC' && saved !== 'ORDERED_LAST') {
-      return 'CUSTOM';
-    }
     if (saved === 'SHOP_CREATE_ASC' || saved === 'NAME_ASC' || saved === 'CUSTOM' || saved === 'ORDERED_LAST' || saved === 'STOP_ORDER_ASC') {
       return saved as 'SHOP_CREATE_ASC' | 'CUSTOM' | 'ORDERED_LAST' | 'STOP_ORDER_ASC' | 'NAME_ASC';
     }
-    // Never auto-force STOP_ORDER_ASC as it changes existing order; default to CUSTOM or original SHOP_CREATE_ASC
     return hasCustom ? 'CUSTOM' : 'SHOP_CREATE_ASC';
   });
+
+  // Sort-order editing lock (defaults to locked so shop sequence cannot accidentally scramble)
+  const [isOrderLocked, setIsOrderLocked] = useState<boolean>(() => isSortOrderLocked());
 
   // Custom sort order: array of row IDs in user-defined order (drag & drop)
   const [customSortOrder, setCustomSortOrder] = useState<string[]>(() => {
@@ -597,7 +593,7 @@ export const CreateOrderPage: React.FC = () => {
     });
     setNewCustProductPrices(initPrices);
     setNewCustProductQuantities(initQtys);
-    setNewCustListOrder(String(rows.length + 1));
+    setNewCustListOrder(getDefaultNewShopStopOrder(rows.map((r) => r.listOrder)));
     setNewCustOrderNumber('');
     setNewCustError(null);
     setIsNewCustModalOpen(true);
@@ -718,13 +714,7 @@ export const CreateOrderPage: React.FC = () => {
           let dAmt = existingOrder?.shop_expense ? parseFloat(existingOrder.shop_expense) : undefined;
 
           // Check if customer notes contain a stop number, e.g. [Stop #3], [Order #3]
-          let parsedStopNumber: number | undefined;
-          if (cust.notes) {
-            const stopMatch = cust.notes.match(/\[(?:Stop|Order)\s*#?\s*(\d+)\]/i);
-            if (stopMatch && stopMatch[1]) {
-              parsedStopNumber = parseInt(stopMatch[1], 10);
-            }
-          }
+          const parsedStopNumber = parseCustomerStopNote(cust.notes);
 
           const custRouteId = cust.route || cust.route_details?.id || '';
           const custRouteName = cust.route_details?.name || '';
@@ -2685,8 +2675,27 @@ export const CreateOrderPage: React.FC = () => {
     }
   };
 
+  const handleToggleSortOrderLock = () => {
+    if (isOrderLocked) {
+      if (!window.confirm('Shop sort order is LOCKED to prevent accidental reordering.\n\nUnlock sort order editing?')) {
+        return;
+      }
+      setSortOrderLocked(false);
+      setIsOrderLocked(false);
+      setSuccessBanner('🔓 Sort order unlocked. Remember to lock it again after editing.');
+      setTimeout(() => setSuccessBanner(null), 3500);
+    } else {
+      setSortOrderLocked(true);
+      setIsOrderLocked(true);
+      setIsCustomEditing(false);
+      setSuccessBanner('🔒 Shop sort order locked.');
+      setTimeout(() => setSuccessBanner(null), 3000);
+    }
+  };
+
   // Move row up or down in Custom Order
   const handleMoveCustomRow = (rowId: string, direction: 'UP' | 'DOWN') => {
+    if (isOrderLocked) return;
     const currentOrder = customSortOrder.length > 0
       ? [...customSortOrder]
       : visibleRows.map((r) => r.rowId);
@@ -2715,6 +2724,11 @@ export const CreateOrderPage: React.FC = () => {
 
   // Edit or re-assign Stop Order # (1 to 100) for a shop and persist directly to database
   const handleEditShopStopOrder = async (row: OrderRow) => {
+    if (isOrderLocked) {
+      setError('🔒 Shop sort order is locked. Click "🔒 Locked" next to the sort dropdown if you need to edit Stop #.');
+      setTimeout(() => setError(null), 3500);
+      return;
+    }
     if (!row.customerId) {
       alert('Please select or assign a customer shop before setting order #.');
       return;
@@ -2782,6 +2796,11 @@ export const CreateOrderPage: React.FC = () => {
 
   // Sequentially number visible shops 1 to N and save to database
   const handleAutoNumberVisibleShops = async () => {
+    if (isOrderLocked) return;
+    if (routeFilter !== 'ALL') {
+      alert('Switch Route filter to "All Routes" before auto-numbering 1-N so stop numbers stay unique across all routes.');
+      return;
+    }
     if (!window.confirm(`Assign Stop #1 to #${visibleRows.length} to all shops in this view and save permanently to database?`)) {
       return;
     }
@@ -2860,6 +2879,11 @@ export const CreateOrderPage: React.FC = () => {
 
   // Set & Save Custom Order permanently to localStorage AND database customer notes
   const handleSaveCustomOrder = async () => {
+    if (isOrderLocked) return;
+    if (routeFilter !== 'ALL') {
+      alert('Switch Route filter to "All Routes" before saving global Stop # order to database.');
+      return;
+    }
     const visibleRowIds = visibleRows.map((r) => r.rowId);
     let updatedOrder: string[];
     if (routeFilter === 'ALL' || customSortOrder.length === 0) {
@@ -2938,6 +2962,7 @@ export const CreateOrderPage: React.FC = () => {
 
   // Reset Custom Order back to Shop Registered (Oldest)
   const handleResetToOldest = () => {
+    if (isOrderLocked) return;
     const resetOrder = [...visibleRows].sort((a, b) => {
       const tA = new Date(a.customerCreatedAt || 0).getTime();
       const tB = new Date(b.customerCreatedAt || 0).getTime();
@@ -3551,7 +3576,7 @@ export const CreateOrderPage: React.FC = () => {
           copy.splice(insertIndex, 0, newShopRow);
           return copy;
         }
-        return [newShopRow, ...prev];
+        return [...prev, newShopRow];
       });
 
       // Save draft immediately if initial quantities were specified
@@ -3986,9 +4011,21 @@ export const CreateOrderPage: React.FC = () => {
         {/* Order Sorting Dropdown - Small, side-by-side with Route and Date */}
         <select
           className="form-select"
-          style={{ width: '150px', minWidth: '130px', flex: '0 0 auto', height: '26px', padding: '0 0.3rem', fontSize: '0.72rem', fontWeight: 700 }}
+          disabled={isOrderLocked}
+          style={{
+            width: '150px',
+            minWidth: '130px',
+            flex: '0 0 auto',
+            height: '26px',
+            padding: '0 0.3rem',
+            fontSize: '0.72rem',
+            fontWeight: 700,
+            opacity: isOrderLocked ? 0.85 : 1,
+            cursor: isOrderLocked ? 'not-allowed' : 'pointer',
+          }}
           value={orderSort}
           onChange={(e) => {
+            if (isOrderLocked) return;
             const nextSort = e.target.value as 'SHOP_CREATE_ASC' | 'CUSTOM' | 'ORDERED_LAST' | 'STOP_ORDER_ASC' | 'NAME_ASC';
             if (nextSort === 'CUSTOM') {
               if (customSortOrder.length === 0) {
@@ -4002,7 +4039,11 @@ export const CreateOrderPage: React.FC = () => {
             }
             setOrderSort(nextSort);
           }}
-          title="Sort order rows by oldest registered, custom drag order, already ordered at the last, Stop #, or name"
+          title={
+            isOrderLocked
+              ? 'Sort order is LOCKED. Click "🔒 Locked" to unlock sort changes.'
+              : 'Sort order rows by oldest registered, custom drag order, already ordered at the last, Stop #, or name'
+          }
         >
           <option value="SHOP_CREATE_ASC">🏪 Registered (Oldest)</option>
           <option value="CUSTOM">
@@ -4014,7 +4055,35 @@ export const CreateOrderPage: React.FC = () => {
           <option value="STOP_ORDER_ASC">🔢 Order 1-100 (Stop #)</option>
           <option value="NAME_ASC">🔤 Sort: Name (A-Z)</option>
         </select>
-        {orderSort === 'CUSTOM' && isCustomEditing && (
+        <button
+          type="button"
+          onClick={handleToggleSortOrderLock}
+          style={{
+            height: '26px',
+            padding: '0 0.45rem',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.2rem',
+            fontWeight: 700,
+            fontSize: '0.72rem',
+            borderRadius: 'var(--radius)',
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            flex: '0 0 auto',
+            background: isOrderLocked ? '#ecfdf5' : '#fffbeb',
+            color: isOrderLocked ? '#166534' : '#b45309',
+            border: isOrderLocked ? '1.5px solid #86efac' : '1.5px solid #fcd34d',
+          }}
+          title={
+            isOrderLocked
+              ? 'Shop sort order is LOCKED — click to unlock sort and Stop # editing'
+              : 'Shop sort order is UNLOCKED — click to lock order and prevent accidental changes'
+          }
+        >
+          {isOrderLocked ? <Lock size={11} /> : <Unlock size={11} />}
+          <span>{isOrderLocked ? 'Locked' : 'Unlocked'}</span>
+        </button>
+        {!isOrderLocked && orderSort === 'CUSTOM' && isCustomEditing && (
           <div style={{ display: 'inline-flex', gap: '0.2rem', alignItems: 'center', flexShrink: 0 }}>
             <button
               type="button"
@@ -4617,7 +4686,7 @@ export const CreateOrderPage: React.FC = () => {
           <table className="data-table" style={{ width: '100%', minWidth: '950px', borderCollapse: 'collapse' }}>
             <thead style={{ position: 'sticky', top: 0, zIndex: 10, background: 'var(--bg-card)' }}>
               <tr>
-                {orderSort === 'CUSTOM' && isCustomEditing && (
+                {!isOrderLocked && orderSort === 'CUSTOM' && isCustomEditing && (
                   <th style={{ width: '42px', minWidth: '42px', padding: '0.35rem 0.2rem', textAlign: 'center' }} title="Drag or click ▲/▼ to reorder shops">Order</th>
                 )}
                 <th style={{ width: '44px', minWidth: '40px', textAlign: 'center', padding: '0.35rem 0.25rem' }} title="Stop / Delivery Order # (1-100). Click any shop's # to change its order"># / Stop</th>
@@ -4658,7 +4727,7 @@ export const CreateOrderPage: React.FC = () => {
             <tbody>
               {loading || (ordersLoading && rows.length === 0) ? (
                 <tr>
-                  <td colSpan={(orderSort === 'CUSTOM' && isCustomEditing ? 1 : 0) + (isOrderDiscountEnabled ? 11 : 10) + (products.length > 0 ? products.length : 2)} style={{ padding: '3rem', textAlign: 'center' }}>
+                  <td colSpan={(!isOrderLocked && orderSort === 'CUSTOM' && isCustomEditing ? 1 : 0) + (isOrderDiscountEnabled ? 11 : 10) + (products.length > 0 ? products.length : 2)} style={{ padding: '3rem', textAlign: 'center' }}>
                     <div className="spinner" style={{ margin: '0 auto 0.5rem' }} />
                     <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
                       Loading orders for {orderDate}...
@@ -4667,7 +4736,7 @@ export const CreateOrderPage: React.FC = () => {
                 </tr>
               ) : visibleRows.length === 0 ? (
                 <tr>
-                  <td colSpan={(orderSort === 'CUSTOM' && isCustomEditing ? 1 : 0) + (isOrderDiscountEnabled ? 11 : 10) + (products.length > 0 ? products.length : 2)} style={{ padding: '3rem 1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                  <td colSpan={(!isOrderLocked && orderSort === 'CUSTOM' && isCustomEditing ? 1 : 0) + (isOrderDiscountEnabled ? 11 : 10) + (products.length > 0 ? products.length : 2)} style={{ padding: '3rem 1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
                     <div style={{ maxWidth: '420px', margin: '0 auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.65rem' }}>
                       <Store size={40} color="var(--primary)" style={{ opacity: 0.8 }} />
                       <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--text-primary)' }}>
@@ -4730,13 +4799,13 @@ export const CreateOrderPage: React.FC = () => {
                       id={`order-row-${row.customerId || row.rowId}`}
                       key={row.rowId}
                       className={`order-row ${isSelected ? 'order-row-selected' : ''}`}
-                      draggable={orderSort === 'CUSTOM' && isCustomEditing}
-                      onDragStart={orderSort === 'CUSTOM' && isCustomEditing ? (e) => {
+                      draggable={!isOrderLocked && orderSort === 'CUSTOM' && isCustomEditing}
+                      onDragStart={!isOrderLocked && orderSort === 'CUSTOM' && isCustomEditing ? (e) => {
                         dragRowId.current = row.rowId;
                         setIsDragging(row.rowId);
                         e.dataTransfer.effectAllowed = 'move';
                       } : undefined}
-                      onDragOver={orderSort === 'CUSTOM' && isCustomEditing ? (e) => {
+                      onDragOver={!isOrderLocked && orderSort === 'CUSTOM' && isCustomEditing ? (e) => {
                         e.preventDefault();
                         e.dataTransfer.dropEffect = 'move';
                         if (dragRowId.current !== row.rowId) {
@@ -4744,7 +4813,7 @@ export const CreateOrderPage: React.FC = () => {
                           setDragOver(row.rowId);
                         }
                       } : undefined}
-                      onDragEnd={orderSort === 'CUSTOM' && isCustomEditing ? () => {
+                      onDragEnd={!isOrderLocked && orderSort === 'CUSTOM' && isCustomEditing ? () => {
                         if (dragRowId.current && dragOverRowId.current && dragRowId.current !== dragOverRowId.current) {
                           setCustomSortOrder((prev) => {
                             const currentOrder = prev.length > 0 ? prev : visibleRows.map((r) => r.rowId);
@@ -4789,7 +4858,7 @@ export const CreateOrderPage: React.FC = () => {
                         setSelectedRowId(row.rowId);
                       }}
                       style={{
-                        cursor: (orderSort === 'CUSTOM' && isCustomEditing) ? 'grab' : 'pointer',
+                        cursor: (!isOrderLocked && orderSort === 'CUSTOM' && isCustomEditing) ? 'grab' : 'pointer',
                         opacity: isBeingDragged ? 0.45 : 1,
                         transition: 'opacity 0.15s, background 0.12s',
                         background:
@@ -4821,8 +4890,8 @@ export const CreateOrderPage: React.FC = () => {
                         outline: isDraggedOver ? '1px dashed #dc2626' : undefined,
                       }}
                     >
-                      {/* Drag & Move Handle (only in CUSTOM sort mode when editing) */}
-                      {orderSort === 'CUSTOM' && isCustomEditing && (
+                      {/* Drag & Move Handle (only in CUSTOM sort mode when editing and unlocked) */}
+                      {!isOrderLocked && orderSort === 'CUSTOM' && isCustomEditing && (
                         <td
                           style={{
                             textAlign: 'center',
@@ -4904,10 +4973,14 @@ export const CreateOrderPage: React.FC = () => {
                           color: 'var(--text-muted)',
                           fontSize: '0.74rem',
                           padding: '0.25rem 0.2rem',
-                          cursor: 'pointer',
+                          cursor: isOrderLocked ? 'default' : 'pointer',
                         }}
                         onClick={() => handleEditShopStopOrder(row)}
-                        title={`Click to set/change Order # (1 - 100) for "${row.customerName || 'this shop'}"`}
+                        title={
+                          isOrderLocked
+                            ? 'Sort order is locked. Click "🔒 Locked" above to edit Stop #.'
+                            : `Click to set/change Order # (1 - 100) for "${row.customerName || 'this shop'}"`
+                        }
                       >
                         {orderSort === 'STOP_ORDER_ASC' && row.listOrder !== undefined ? (
                           <span
@@ -7014,17 +7087,27 @@ export const CreateOrderPage: React.FC = () => {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.65rem', marginBottom: '0.75rem' }}>
                 <div>
                   <label className="form-label" style={{ fontSize: '0.8rem', marginBottom: '0.2rem' }}>
-                    Route Stop / List Order
+                    Route Stop / List Order {isOrderLocked ? '🔒' : ''}
                   </label>
                   <input
                     type="number"
                     min="1"
+                    disabled={isOrderLocked}
                     className="form-input"
-                    placeholder={`e.g. ${rows.length + 1}`}
+                    placeholder={isOrderLocked ? 'Auto (End of list)' : 'Optional Stop #'}
                     value={newCustListOrder}
                     onChange={(e) => setNewCustListOrder(e.target.value)}
-                    style={{ height: '34px', padding: '0.25rem 0.5rem' }}
-                    title="Sequence number in delivery route / order sheet"
+                    style={{
+                      height: '34px',
+                      padding: '0.25rem 0.5rem',
+                      opacity: isOrderLocked ? 0.75 : 1,
+                      cursor: isOrderLocked ? 'not-allowed' : 'text',
+                    }}
+                    title={
+                      isOrderLocked
+                        ? 'Sort order is locked — new shops automatically go to the end of the list'
+                        : 'Sequence number in delivery route / order sheet'
+                    }
                   />
                 </div>
                 <div>

@@ -9,21 +9,17 @@ import { formatCurrency } from '../../utils/formatters';
 import { 
   Plus, Search, Store, AlertCircle, X, ChevronRight, Eye, Tag, 
   ExternalLink, Copy, Check, Smartphone, Edit2, Trash2, AlertTriangle, 
-  CheckCircle2, Save, FileText, FolderArchive, MessageCircle 
+  CheckCircle2, Save, FileText, FolderArchive, MessageCircle, Lock, Unlock
 } from 'lucide-react';
 import { CustomerStatementModal } from '../../components/CustomerStatementModal';
 import { BulkSendCustomerStatementsModal } from '../../components/BulkSendCustomerStatementsModal';
-
-function updateCustomerStopNote(currentNotes: string | undefined | null, newStop: number | null): string {
-  const notesStr = (currentNotes || '').trim();
-  const stopTagRegex = /\[?(?:Stop|Order)\s*#?\s*\d+\]?/gi;
-  const cleanNotes = notesStr.replace(stopTagRegex, '').replace(/\s{2,}/g, ' ').trim();
-  if (newStop === null || newStop === undefined || isNaN(newStop) || newStop <= 0) {
-    return cleanNotes;
-  }
-  const tag = `[Stop #${newStop}]`;
-  return cleanNotes ? `${tag} ${cleanNotes}` : tag;
-}
+import {
+  isSortOrderLocked,
+  setSortOrderLocked,
+  getDefaultNewShopStopOrder,
+  parseCustomerStopNote,
+  updateCustomerStopNote,
+} from '../../utils/sortOrderLock';
 
 export const CustomerShopsPage: React.FC = () => {
   const navigate = useNavigate();
@@ -36,6 +32,22 @@ export const CustomerShopsPage: React.FC = () => {
   const [customerSort, setCustomerSort] = useState<'STOP_ASC' | 'NAME_ASC' | 'BALANCE_DESC'>(() => {
     return (localStorage.getItem('zamzam_customer_shops_sort') as any) || 'STOP_ASC';
   });
+  const [isOrderLocked, setIsOrderLocked] = useState<boolean>(() => isSortOrderLocked());
+
+  const handleToggleSortOrderLock = () => {
+    if (isOrderLocked) {
+      if (!window.confirm('Shop sort order is LOCKED to prevent accidental reordering.\n\nUnlock sort & Stop # editing?')) {
+        return;
+      }
+      setSortOrderLocked(false);
+      setIsOrderLocked(false);
+      showToast('Sort order unlocked. Lock it again after editing.');
+    } else {
+      setSortOrderLocked(true);
+      setIsOrderLocked(true);
+      showToast('Shop sort order locked.');
+    }
+  };
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isBulkStatementModalOpen, setIsBulkStatementModalOpen] = useState(false);
@@ -275,7 +287,9 @@ export const CustomerShopsPage: React.FC = () => {
           price: String(editProductPrices[p.id]).trim(),
         }));
 
-      const parsedStop = editStopNumber.trim() ? parseInt(editStopNumber.trim(), 10) : null;
+      const parsedStop = isOrderLocked
+        ? (parseCustomerStopNote(editingCustomer.notes) ?? null)
+        : (editStopNumber.trim() ? parseInt(editStopNumber.trim(), 10) : null);
       const finalNotes = updateCustomerStopNote(editNotes, parsedStop);
 
       await customerService.updateCustomer(editingCustomer.id, {
@@ -413,7 +427,13 @@ export const CustomerShopsPage: React.FC = () => {
             <span>Send Due Statements on WhatsApp ({customers.filter((c) => Number(c.current_balance) > 0).length})</span>
           </button>
 
-          <button className="btn btn-primary" onClick={() => setIsModalOpen(true)}>
+          <button
+            className="btn btn-primary"
+            onClick={() => {
+              setStopNumber(getDefaultNewShopStopOrder(customers.map((c) => parseCustomerStopNote(c.notes))));
+              setIsModalOpen(true);
+            }}
+          >
             <Plus size={18} />
             <span>Add New Shop</span>
           </button>
@@ -450,19 +470,40 @@ export const CustomerShopsPage: React.FC = () => {
 
         <select
           className="form-select"
-          style={{ width: '180px' }}
+          disabled={isOrderLocked}
+          style={{ width: '180px', opacity: isOrderLocked ? 0.85 : 1, cursor: isOrderLocked ? 'not-allowed' : 'pointer' }}
           value={customerSort}
           onChange={(e) => {
+            if (isOrderLocked) return;
             const nextSort = e.target.value as 'STOP_ASC' | 'NAME_ASC' | 'BALANCE_DESC';
             setCustomerSort(nextSort);
             localStorage.setItem('zamzam_customer_shops_sort', nextSort);
           }}
-          title="Sort shops by Delivery Stop # (1-100), Name, or Outstanding Balance"
+          title={isOrderLocked ? 'Sort order is LOCKED. Click 🔒 Locked to unlock.' : 'Sort shops by Delivery Stop # (1-100), Name, or Outstanding Balance'}
         >
           <option value="STOP_ASC">🔢 Sort: Stop # (1-100)</option>
           <option value="NAME_ASC">🔤 Sort: Shop Name (A-Z)</option>
           <option value="BALANCE_DESC">💰 Sort: Balance (High-Low)</option>
         </select>
+        <button
+          type="button"
+          onClick={handleToggleSortOrderLock}
+          className="btn btn-secondary"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.35rem',
+            fontWeight: 700,
+            fontSize: '0.82rem',
+            background: isOrderLocked ? '#ecfdf5' : '#fffbeb',
+            color: isOrderLocked ? '#166534' : '#b45309',
+            border: isOrderLocked ? '1.5px solid #86efac' : '1.5px solid #fcd34d',
+          }}
+          title={isOrderLocked ? 'Shop sort order is LOCKED — click to unlock' : 'Shop sort order is UNLOCKED — click to lock'}
+        >
+          {isOrderLocked ? <Lock size={14} /> : <Unlock size={14} />}
+          <span>{isOrderLocked ? 'Order Locked' : 'Order Unlocked'}</span>
+        </button>
       </div>
 
       {/* Table */}
@@ -882,15 +923,17 @@ export const CustomerShopsPage: React.FC = () => {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '0.75rem' }}>
                 <div className="form-group">
-                  <label className="form-label">Delivery Stop / Order #</label>
+                  <label className="form-label">Delivery Stop / Order # {isOrderLocked ? '🔒' : ''}</label>
                   <input
                     type="number"
                     min="1"
                     max="999"
+                    disabled={isOrderLocked}
                     className="form-input"
-                    placeholder="e.g. 1 to 100"
+                    placeholder={isOrderLocked ? 'Auto (End of list)' : 'e.g. 1 to 100'}
                     value={stopNumber}
                     onChange={(e) => setStopNumber(e.target.value)}
+                    style={{ opacity: isOrderLocked ? 0.75 : 1, cursor: isOrderLocked ? 'not-allowed' : 'text' }}
                   />
                 </div>
                 <div className="form-group">
@@ -1135,15 +1178,17 @@ export const CustomerShopsPage: React.FC = () => {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '0.75rem' }}>
                 <div className="form-group">
-                  <label className="form-label">Delivery Stop / Order #</label>
+                  <label className="form-label">Delivery Stop / Order # {isOrderLocked ? '🔒' : ''}</label>
                   <input
                     type="number"
                     min="1"
                     max="999"
+                    disabled={isOrderLocked}
                     className="form-input"
-                    placeholder="e.g. 1 to 100"
+                    placeholder={isOrderLocked ? 'Locked' : 'e.g. 1 to 100'}
                     value={editStopNumber}
                     onChange={(e) => setEditStopNumber(e.target.value)}
+                    style={{ opacity: isOrderLocked ? 0.75 : 1, cursor: isOrderLocked ? 'not-allowed' : 'text' }}
                   />
                 </div>
                 <div className="form-group">
