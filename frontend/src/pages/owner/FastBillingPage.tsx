@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
+import { printHtmlDocument } from '../../utils/printHtml';
+import { useSettings } from '../../context/SettingsContext';
+import { useQrCodeDataUrl } from '../../utils/qrCode';
 import {
   nativeDbService,
   Customer,
@@ -38,6 +41,9 @@ interface ProductRow {
 export const FastBillingPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const receiptPrintRef = useRef<HTMLDivElement>(null);
+  const { invoiceQrUrl, settings } = useSettings();
+  const qrCodeDataUrl = useQrCodeDataUrl(settings?.invoice_qr_url !== undefined ? settings.invoice_qr_url : invoiceQrUrl, 200);
   const editOrderId = searchParams.get('edit');
 
   // Master Data
@@ -1018,86 +1024,133 @@ export const FastBillingPage: React.FC = () => {
               padding: '16px',
               maxHeight: '90vh',
               overflowY: 'auto',
-              fontFamily: 'monospace',
+              fontFamily: "'Segoe UI', Arial, Helvetica, sans-serif",
+              color: '#000000',
+              fontVariantNumeric: 'tabular-nums',
             }}
           >
-            <div style={{ textAlign: 'center', borderBottom: '1px dashed #000', paddingBottom: '8px' }}>
-              <div style={{ fontWeight: 800, fontSize: '16px' }}>ZAMZAM FOODS</div>
-              <div style={{ fontSize: '11px' }}>Pandikkad, Malappuram</div>
-              <div style={{ fontSize: '11px' }}>Ph: +91 98470 12345</div>
-              <div style={{ marginTop: '4px', fontSize: '11px', fontWeight: 700 }}>
-                BILL #{printBillData.billNumber}
+            <div ref={receiptPrintRef}>
+              <div style={{ textAlign: 'center', borderBottom: '1.5px dashed #000', paddingBottom: '8px' }}>
+                <div style={{ fontWeight: 900, fontSize: '19px' }}>ZAMZAM FOODS</div>
+                <div style={{ fontSize: '13px', fontWeight: 700 }}>Pandikkad, Malappuram</div>
+                <div style={{ fontSize: '13px', fontWeight: 700 }}>Ph: +91 98470 12345</div>
+                <div style={{ marginTop: '4px', fontSize: '14px', fontWeight: 800 }}>
+                  BILL #{printBillData.billNumber}
+                </div>
+                <div style={{ fontSize: '13px', fontWeight: 700 }}>Date: {printBillData.billDate}</div>
               </div>
-              <div style={{ fontSize: '10px' }}>Date: {printBillData.billDate}</div>
-            </div>
 
-            <div style={{ padding: '8px 0', borderBottom: '1px dashed #000', fontSize: '11px' }}>
-              <div>Shop: {printBillData.customer?.name}</div>
-              <div>Route: {printBillData.customer?.route_name || 'N/A'}</div>
-            </div>
+              <div style={{ padding: '8px 0', borderBottom: '1.5px dashed #000', fontSize: '14px', fontWeight: 700 }}>
+                <div>Shop: <strong>{printBillData.customer?.name}</strong></div>
+                <div>Route: {printBillData.customer?.route_name || 'N/A'}</div>
+              </div>
 
-            <table style={{ width: '100%', fontSize: '11px', margin: '8px 0', borderCollapse: 'collapse' }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid #000' }}>
-                  <th style={{ textAlign: 'left' }}>Item</th>
-                  <th style={{ textAlign: 'center' }}>Qty</th>
-                  <th style={{ textAlign: 'right' }}>Price</th>
-                  <th style={{ textAlign: 'right' }}>Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {printBillData.rows.map((r: any, idx: number) => (
-                  <tr key={idx}>
-                    <td>{r.productName}</td>
-                    <td style={{ textAlign: 'center' }}>{r.quantity}</td>
-                    <td style={{ textAlign: 'right' }}>{r.unitPrice.toFixed(0)}</td>
-                    <td style={{ textAlign: 'right' }}>{r.subtotal.toFixed(0)}</td>
+              <table style={{ width: '100%', fontSize: '14px', fontWeight: 700, margin: '8px 0', borderCollapse: 'collapse' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1.5px solid #000', fontWeight: 900 }}>
+                    <th style={{ textAlign: 'left', paddingBottom: '4px' }}>Item</th>
+                    <th style={{ textAlign: 'center', paddingBottom: '4px' }}>Qty</th>
+                    <th style={{ textAlign: 'right', paddingBottom: '4px' }}>Price</th>
+                    <th style={{ textAlign: 'right', paddingBottom: '4px' }}>Total</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {printBillData.rows.map((r: any, idx: number) => (
+                    <tr key={idx}>
+                      <td style={{ padding: '3px 0', fontWeight: 800 }}>{r.productName}</td>
+                      <td style={{ textAlign: 'center', padding: '3px 0' }}>{r.quantity}</td>
+                      <td style={{ textAlign: 'right', padding: '3px 0' }}>{r.unitPrice.toFixed(0)}</td>
+                      <td style={{ textAlign: 'right', padding: '3px 0', fontWeight: 900 }}>{r.subtotal.toFixed(0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
 
-            <div style={{ borderTop: '1px dashed #000', paddingTop: '6px', fontSize: '11px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>Subtotal:</span>
-                <span>₹{printBillData.subtotal.toFixed(2)}</span>
+              <div style={{ borderTop: '1.5px dashed #000', paddingTop: '6px', fontSize: '14px', fontWeight: 700 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Subtotal:</span>
+                  <span>₹{printBillData.subtotal.toFixed(2)}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: '16px', marginTop: '3px' }}>
+                  <span>Bill Total:</span>
+                  <span>₹{printBillData.totalAmount.toFixed(2)}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '3px' }}>
+                  <span>Previous Due:</span>
+                  <span>₹{printBillData.previousDue.toFixed(2)}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '3px' }}>
+                  <span>Paid ({printBillData.paymentMethod}):</span>
+                  <span>₹{printBillData.paymentAmount.toFixed(2)}</span>
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    fontWeight: 900,
+                    fontSize: '17px',
+                    borderTop: '1.5px solid #000',
+                    marginTop: '5px',
+                    paddingTop: '5px',
+                  }}
+                >
+                  <span>Net Due:</span>
+                  <span>₹{printBillData.remainingDue.toFixed(2)}</span>
+                </div>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-                <span>Bill Total:</span>
-                <span>₹{printBillData.totalAmount.toFixed(2)}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>Previous Due:</span>
-                <span>₹{printBillData.previousDue.toFixed(2)}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>Paid ({printBillData.paymentMethod}):</span>
-                <span>₹{printBillData.paymentAmount.toFixed(2)}</span>
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  fontWeight: 800,
-                  fontSize: '13px',
-                  borderTop: '1px solid #000',
-                  marginTop: '4px',
-                  paddingTop: '4px',
-                }}
-              >
-                <span>Net Due:</span>
-                <span>₹{printBillData.remainingDue.toFixed(2)}</span>
-              </div>
-            </div>
 
-            <div style={{ textAlign: 'center', marginTop: '12px', fontSize: '10px' }}>
-              *** Thank You for Your Business ***
+              {qrCodeDataUrl && (
+                <div style={{ textAlign: 'center', marginTop: '10px' }}>
+                  <img
+                    src={qrCodeDataUrl}
+                    alt="Scan & Pay QR"
+                    style={{ width: '124px', height: '124px', display: 'block', margin: '0 auto', border: '1.5px solid #000000', padding: '4px', background: '#ffffff' }}
+                  />
+                  <div style={{ fontSize: '12px', fontWeight: 900, marginTop: '3px' }}>Scan &amp; Pay</div>
+                </div>
+              )}
+
+              <div style={{ textAlign: 'center', marginTop: '12px', fontSize: '12px', fontWeight: 800 }}>
+                *** Thank You for Your Business ***
+              </div>
             </div>
 
             <div style={{ display: 'flex', gap: '8px', marginTop: '16px' }}>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => {
+                  if (!receiptPrintRef.current) {
+                    window.print();
+                    return;
+                  }
+                  const html = `
+                    <!DOCTYPE html>
+                    <html>
+                      <head>
+                        <title>Bill #${printBillData.billNumber}</title>
+                        <style>
+                          @page { size: 80mm auto; margin: 2mm; }
+                          * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+                          html, body {
+                            margin: 0;
+                            padding: 1.5mm 2mm;
+                            width: 74mm;
+                            background: #ffffff;
+                            color: #000000;
+                            font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+                            font-size: 14px;
+                            font-weight: 700;
+                            font-variant-numeric: tabular-nums;
+                            line-height: 1.38;
+                          }
+                          table { width: 100%; border-collapse: collapse; }
+                        </style>
+                      </head>
+                      <body>${receiptPrintRef.current.innerHTML}</body>
+                    </html>
+                  `;
+                  void printHtmlDocument(html, 'fast-billing-print-frame');
+                }}
                 style={{
                   flex: 1,
                   padding: '8px',

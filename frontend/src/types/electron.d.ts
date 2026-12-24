@@ -11,6 +11,7 @@ declare global {
       minimizeWindow?: () => void;
       hideWindow?: () => void;
       quitApp?: () => void;
+      printHtml?: (html: string) => Promise<{ success: boolean; failureReason?: string }>;
     };
   }
 }

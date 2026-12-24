@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useState, useCallback } from 'react';
 import { settingsService, SystemSettings } from '../services/settingsService';
+import { DEFAULT_PAYMENT_QR_DATA, DEFAULT_UPI_ID } from '../utils/qrCode';
 
 interface SettingsContextType {
   settings: SystemSettings | null;
@@ -22,6 +23,7 @@ interface SettingsContextType {
   businessName: string;
   businessPhone: string;
   gstNumber: string;
+  invoiceQrUrl: string;
 }
 
 const defaultSettings: SystemSettings = {
@@ -30,7 +32,8 @@ const defaultSettings: SystemSettings = {
   gst_number: '',
   email: 'info@zamzamfoods.com',
   address: 'Main Road, Pandikkad, Malappuram, Kerala',
-  upi_id: '',
+  upi_id: DEFAULT_UPI_ID,
+  invoice_qr_url: DEFAULT_PAYMENT_QR_DATA,
   invoice_footer_notes: 'Thank you for your business. Fresh Kubbus & Romali rotis delivered daily.',
   is_whatsapp_enabled: true,
   is_self_order_enabled: true,
@@ -144,6 +147,10 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const businessName = settings?.business_name || defaultSettings.business_name;
   const businessPhone = settings?.phone_number || defaultSettings.phone_number;
   const gstNumber = settings?.gst_number || '';
+  const invoiceQrUrl =
+    settings?.invoice_qr_url !== undefined
+      ? settings.invoice_qr_url.trim()
+      : DEFAULT_PAYMENT_QR_DATA;
 
   return (
     <SettingsContext.Provider
@@ -168,6 +175,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         businessName,
         businessPhone,
         gstNumber,
+        invoiceQrUrl,
       }}
     >
       {children}

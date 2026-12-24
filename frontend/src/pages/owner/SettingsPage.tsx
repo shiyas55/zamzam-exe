@@ -45,6 +45,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { settingsService } from '../../services/settingsService';
+import { apiClient } from '../../services/apiClient';
+import { useQrCodeDataUrl, DEFAULT_PAYMENT_QR_DATA, DEFAULT_UPI_ID } from '../../utils/qrCode';
 import {
   checkWhatsAppBridgeStatus,
   BridgeStatus,
@@ -147,7 +149,11 @@ export const SettingsPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
   const [upiId, setUpiId] = useState('');
+  const [invoiceQrUrl, setInvoiceQrUrl] = useState('');
   const [invoiceNotes, setInvoiceNotes] = useState('');
+  const qrPreviewDataUrl = useQrCodeDataUrl(invoiceQrUrl, 120);
+  const [reconcilingBalances, setReconcilingBalances] = useState(false);
+  const [reconcileResult, setReconcileResult] = useState<string | null>(null);
 
   // WhatsApp Upgrade Plan & License Key state
   const [whatsappIsLocked, setWhatsappIsLocked] = useState(false);
@@ -302,7 +308,8 @@ export const SettingsPage: React.FC = () => {
       setGstNumber(settings.gst_number || '');
       setEmail(settings.email || '');
       setAddress(settings.address || '');
-      setUpiId(settings.upi_id || '');
+      setUpiId(settings.upi_id || DEFAULT_UPI_ID);
+      setInvoiceQrUrl(settings.invoice_qr_url !== undefined ? settings.invoice_qr_url : DEFAULT_PAYMENT_QR_DATA);
       setInvoiceNotes(settings.invoice_footer_notes || '');
       setWhatsappIsLocked(Boolean(settings.whatsapp_is_locked));
       setWhatsappPlanName(settings.whatsapp_plan_name || 'WhatsApp Enterprise Pro');
@@ -327,7 +334,8 @@ export const SettingsPage: React.FC = () => {
       setGstNumber(settings.gst_number || '');
       setEmail(settings.email || '');
       setAddress(settings.address || '');
-      setUpiId(settings.upi_id || '');
+      setUpiId(settings.upi_id || DEFAULT_UPI_ID);
+      setInvoiceQrUrl(settings.invoice_qr_url !== undefined ? settings.invoice_qr_url : DEFAULT_PAYMENT_QR_DATA);
       setInvoiceNotes(settings.invoice_footer_notes || '');
       setWhatsappIsLocked(Boolean(settings.whatsapp_is_locked));
       setWhatsappPlanName(settings.whatsapp_plan_name || 'WhatsApp Enterprise Pro');
@@ -368,6 +376,7 @@ export const SettingsPage: React.FC = () => {
         email: email.trim(),
         address: address.trim(),
         upi_id: upiId.trim(),
+        invoice_qr_url: invoiceQrUrl.trim(),
         invoice_footer_notes: invoiceNotes.trim(),
         settings_pin_code: settingsPinCode || '7667',
       });
@@ -2654,8 +2663,51 @@ export const SettingsPage: React.FC = () => {
                   </span>
                 </div>
 
-                {/* Empty placeholder column for balance on wide screens */}
-                <div style={{ display: 'none' }} />
+                {/* Bill & Settlement QR Code URL */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
+                    <QrCode size={16} color="#dc2626" />
+                    Bill &amp; Settlement QR Code URL
+                  </label>
+                  <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
+                    <div style={{ flex: 1 }}>
+                      <input
+                        type="text"
+                        disabled={!isOwner}
+                        className="form-input"
+                        placeholder="https://... or UPI / BharatQR payload"
+                        value={invoiceQrUrl}
+                        onChange={(e) => setInvoiceQrUrl(e.target.value)}
+                        maxLength={500}
+                        style={{ width: '100%', fontWeight: 600 }}
+                      />
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', marginTop: '0.35rem', flexWrap: 'wrap' }}>
+                        <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                          <Info size={13} />
+                          Prints as a medium-size QR code on all bills, thermal slips, and settlement PDFs.
+                        </span>
+                        {isOwner && invoiceQrUrl.trim() !== DEFAULT_PAYMENT_QR_DATA && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInvoiceQrUrl(DEFAULT_PAYMENT_QR_DATA);
+                              if (!upiId.trim()) setUpiId(DEFAULT_UPI_ID);
+                            }}
+                            className="btn btn-secondary btn-sm"
+                            style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem' }}
+                          >
+                            Use HDFC Payment QR
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {qrPreviewDataUrl && (
+                      <div style={{ padding: '4px', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', flexShrink: 0, textAlign: 'center' }}>
+                        <img src={qrPreviewDataUrl} alt="QR Preview" style={{ width: '76px', height: '76px', display: 'block' }} />
+                      </div>
+                    )}
+                  </div>
+                </div>
 
                 {/* Full Address */}
                 <div style={{ gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
@@ -2775,9 +2827,65 @@ export const SettingsPage: React.FC = () => {
 
       {/* TAB 2: DATABASE STORAGE LEVEL & BACKUP DISASTER RECOVERY */}
       {activeTab === 'database' && (
-        <React.Suspense fallback={<div style={{ padding: '3rem', textAlign: 'center' }}><div className="spinner" /></div>}>
-          <DatabaseStorageBackupSection />
-        </React.Suspense>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          <div style={{
+            backgroundColor: 'var(--bg-card)',
+            border: '1px solid var(--border)',
+            borderRadius: '14px',
+            padding: '1.25rem 1.5rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '1rem',
+          }}>
+            <div>
+              <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                Customer Ledger Balance Reconciliation
+              </h4>
+              <p style={{ margin: '0.25rem 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                Verifies every shop&apos;s balance against all orders, payments, and adjustments and fixes any mismatch.
+              </p>
+              {reconcileResult && (
+                <p style={{ margin: '0.4rem 0 0', fontSize: '0.82rem', fontWeight: 700, color: '#15803d' }}>
+                  {reconcileResult}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={reconcilingBalances}
+              className="btn btn-secondary"
+              onClick={async () => {
+                try {
+                  setReconcilingBalances(true);
+                  setReconcileResult(null);
+                  const res = await apiClient.post<{ fixed_count: number; fixed: Array<{ name: string; old_balance: string; new_balance: string }> }>(
+                    '/customers/reconcile-balances/',
+                    {}
+                  );
+                  if (res.fixed_count === 0) {
+                    setReconcileResult('All customer shop balances already match the ledger 100%.');
+                  } else {
+                    const summary = res.fixed.map((f) => `${f.name}: ₹${f.old_balance} → ₹${f.new_balance}`).join(', ');
+                    setReconcileResult(`Fixed ${res.fixed_count} shop(s): ${summary}`);
+                  }
+                } catch (err: unknown) {
+                  setReconcileResult(err instanceof Error ? err.message : 'Failed to reconcile balances.');
+                } finally {
+                  setReconcilingBalances(false);
+                }
+              }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700 }}
+            >
+              <RefreshCw size={15} className={reconcilingBalances ? 'animate-spin' : ''} />
+              <span>{reconcilingBalances ? 'Checking...' : 'Reconcile Shop Balances'}</span>
+            </button>
+          </div>
+          <React.Suspense fallback={<div style={{ padding: '3rem', textAlign: 'center' }}><div className="spinner" /></div>}>
+            <DatabaseStorageBackupSection />
+          </React.Suspense>
+        </div>
       )}
 
       {/* TAB 3: SYSTEM ACTIVITY HISTORY & AUDIT LOG */}

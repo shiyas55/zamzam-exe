@@ -8,6 +8,7 @@ export interface SystemSettings {
   email: string;
   address: string;
   upi_id: string;
+  invoice_qr_url?: string;
   invoice_footer_notes: string;
   is_whatsapp_enabled: boolean;
   is_self_order_enabled: boolean;

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Customer, Product, Route, Driver } from '../types';
 import { useSettings } from '../context/SettingsContext';
 import { formatCurrency, formatDate } from '../utils/formatters';
+import { printHtmlDocument } from '../utils/printHtml';
 import {
   Printer,
   Download,
@@ -715,32 +716,10 @@ export const RouteOrderSheetModal: React.FC<RouteOrderSheetModalProps> = ({
     setIsPrinting(true);
 
     try {
-      const oldFrame = document.getElementById('route-sheet-print-frame');
-      if (oldFrame) oldFrame.remove();
-
-      const iframe = document.createElement('iframe');
-      iframe.id = 'route-sheet-print-frame';
-      iframe.style.position = 'fixed';
-      iframe.style.right = '0';
-      iframe.style.bottom = '0';
-      iframe.style.width = '0';
-      iframe.style.height = '0';
-      iframe.style.border = 'none';
-      iframe.style.visibility = 'hidden';
-      document.body.appendChild(iframe);
-
-      const doc = iframe.contentWindow?.document;
-      if (!doc) {
-        window.print();
-        setIsPrinting(false);
-        return;
-      }
-
       const sheetContentHtml = printSheetRef.current.innerHTML;
       const titleName = `Route_Sheet_${selectedRouteNamesString.replace(/[^a-zA-Z0-9]/g, '_')}_${orderDate}`;
 
-      doc.open();
-      doc.write(`
+      const fullHtml = `
         <!DOCTYPE html>
         <html>
           <head>
@@ -840,17 +819,11 @@ export const RouteOrderSheetModal: React.FC<RouteOrderSheetModalProps> = ({
             ${sheetContentHtml}
           </body>
         </html>
-      `);
-      doc.close();
+      `;
 
-      setTimeout(() => {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
-        setTimeout(() => {
-          iframe.remove();
-          setIsPrinting(false);
-        }, 2000);
-      }, 250);
+      void printHtmlDocument(fullHtml, 'route-sheet-print-frame', () => {
+        setIsPrinting(false);
+      });
     } catch (err) {
       console.error('Failed to print sheet:', err);
       setIsPrinting(false);

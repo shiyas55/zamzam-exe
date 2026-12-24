@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Customer, Order } from '../types';
 import { sendInvoiceFileViaBridge, sendWhatsAppTextMessageViaBridge, checkWhatsAppBridgeStatus, BridgeStatus, getWhatsAppBridgeQrUrl } from '../utils/whatsappBridgeUtils';
 import { computeBillSummary, generateInvoiceCaption, generateInvoiceMessage } from '../utils/whatsappUtils';
+import { useQrCodeDataUrl } from '../utils/qrCode';
 import { useSettings } from '../context/SettingsContext';
 import {
   MessageCircle,
@@ -76,7 +77,8 @@ export const BulkSendWhatsAppBillsModal: React.FC<BulkSendWhatsAppBillsModalProp
   orderDate,
   orders,
 }) => {
-  const { businessName, businessPhone, gstNumber, settings } = useSettings();
+  const { businessName, businessPhone, gstNumber, invoiceQrUrl, settings } = useSettings();
+  const qrCodeDataUrl = useQrCodeDataUrl(settings?.invoice_qr_url !== undefined ? settings.invoice_qr_url : invoiceQrUrl, 200);
   const [items, setItems] = useState<BulkBillItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [sendFormat, setSendFormat] = useState<'PDF' | 'IMAGE' | 'TEXT'>('IMAGE');
@@ -1423,15 +1425,31 @@ export const BulkSendWhatsAppBillsModal: React.FC<BulkSendWhatsAppBillsModalProp
                     background: '#f8fafc',
                     borderRadius: '6px',
                     border: '1px solid #cbd5e1',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.65rem',
                   }}
                 >
-                  <div style={{ fontWeight: 800, textTransform: 'uppercase', color: '#0f172a', marginBottom: '3px', fontSize: '0.72rem' }}>
-                    Payment Methods & Terms:
+                  <div>
+                    <div style={{ fontWeight: 800, textTransform: 'uppercase', color: '#0f172a', marginBottom: '3px', fontSize: '0.72rem' }}>
+                      Payment Methods & Terms:
+                    </div>
+                    <div>Cash on Delivery or UPI to authorized distribution driver.</div>
+                    {storeUpi && (
+                      <div style={{ marginTop: '4px', fontWeight: 700, color: '#0f172a' }}>
+                        UPI / VPA: <span style={{ fontFamily: 'monospace', color: '#b91c1c' }}>{storeUpi}</span>
+                      </div>
+                    )}
                   </div>
-                  <div>Cash on Delivery or UPI to authorized distribution driver.</div>
-                  {storeUpi && (
-                    <div style={{ marginTop: '4px', fontWeight: 700, color: '#0f172a' }}>
-                      UPI / VPA: <span style={{ fontFamily: 'monospace', color: '#b91c1c' }}>{storeUpi}</span>
+                  {qrCodeDataUrl && (
+                    <div style={{ textAlign: 'center', flexShrink: 0 }}>
+                      <img
+                        src={qrCodeDataUrl}
+                        alt="Scan & Pay QR"
+                        style={{ width: '108px', height: '108px', display: 'block', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#ffffff', padding: '4px' }}
+                      />
+                      <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#0f172a', marginTop: '3px' }}>Scan &amp; Pay</div>
                     </div>
                   )}
                 </div>

@@ -1,9 +1,12 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Order, Customer } from '../types';
 import { generateInvoiceMessage, generateInvoiceCaption, computeBillSummary } from '../utils/whatsappUtils';
-import { sendInvoiceFileViaBridge, sendWhatsAppTextMessageViaBridge, getWhatsAppBridgeQrUrl } from '../utils/whatsappBridgeUtils';
+import { sendInvoiceFileViaBridge, sendWhatsAppTextMessageViaBridge, sendPaymentQrViaBridge, getWhatsAppBridgeQrUrl } from '../utils/whatsappBridgeUtils';
+import { printHtmlDocument } from '../utils/printHtml';
 import { useSettings } from '../context/SettingsContext';
-import { Printer, MessageCircle, X, Check, Receipt, FileText, QrCode, Send, Loader2, Image as ImageIcon } from 'lucide-react';
+import { Printer, MessageCircle, X, Check, Receipt, FileText, QrCode, Send, Loader2, Image as ImageIcon, Download } from 'lucide-react';
+import { useQrCodeDataUrl } from '../utils/qrCode';
+import { saveElementAsPdf } from '../utils/pdfExport';
 
 interface InvoiceModalProps {
   order: Order;
@@ -14,8 +17,29 @@ interface InvoiceModalProps {
 export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onClose }) => {
   const invoiceRef = useRef<HTMLDivElement>(null);
   const [applyGst, setApplyGst] = useState(false);
-  const [printFormat, setPrintFormat] = useState<'A4' | 'THERMAL'>('A4');
-  const { isWhatsAppEnabled, gstNumber, businessPhone, businessName, settings } = useSettings();
+  const [printFormat, setPrintFormat] = useState<'A4' | 'THERMAL'>(() => {
+    const saved = localStorage.getItem('zamzam_bill_print_format');
+    return saved === 'THERMAL' ? 'THERMAL' : 'A4';
+  });
+  const [billFontSize, setBillFontSize] = useState<'NORMAL' | 'LARGE' | 'XL'>(() => {
+    const saved = localStorage.getItem('zamzam_bill_print_font_size');
+    if (saved === 'NORMAL' || saved === 'LARGE' || saved === 'XL') return saved;
+    return 'LARGE';
+  });
+  const { isWhatsAppEnabled, gstNumber, businessPhone, businessName, invoiceQrUrl, settings } = useSettings();
+  const qrUrl = (settings?.invoice_qr_url !== undefined ? settings.invoice_qr_url : invoiceQrUrl || '').trim();
+  const qrCodeDataUrl = useQrCodeDataUrl(qrUrl, 220);
+  const [isSavingPdf, setIsSavingPdf] = useState(false);
+
+  const fp = useMemo(() => {
+    if (billFontSize === 'XL') {
+      return { thermalBase: 17, thermalTitle: 21, thermalHighlight: 19, thermalFooter: 14, a4Base: 17 };
+    }
+    if (billFontSize === 'NORMAL') {
+      return { thermalBase: 13, thermalTitle: 17, thermalHighlight: 15, thermalFooter: 12, a4Base: 13 };
+    }
+    return { thermalBase: 15, thermalTitle: 19, thermalHighlight: 17, thermalFooter: 13, a4Base: 15 };
+  }, [billFontSize]);
 
   const cust = customer || order.customer_details;
   const discountAmt = Math.max(0, Number(order.shop_expense || 0));
@@ -26,12 +50,12 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
   const gstAmount = applyGst ? netBillTotal * 0.05 : 0;
   const finalTotal = netBillTotal + gstAmount;
 
-  // Exact previous due prior to this order
+  // Exact previous due prior to this order (preserve signed advance credits too)
   const prevCredit =
     order.previous_balance !== undefined && order.previous_balance !== null
-      ? Math.max(0, Number(order.previous_balance))
+      ? Number(order.previous_balance)
       : cust?.current_balance
-      ? Math.max(0, Number(cust.current_balance) - netBillTotal)
+      ? Number(cust.current_balance) - netBillTotal
       : 0;
 
   const paidCash = Math.max(0, Number(order.paid_cash || 0));
@@ -55,38 +79,32 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
   const storeUpi = settings?.upi_id || '';
   const storeFooterNotes = settings?.invoice_footer_notes || 'Thank you for your business. Fresh Kubbus & Romali rotis delivered daily.';
 
+  const handleSavePdf = async () => {
+    if (!invoiceRef.current || isSavingPdf) return;
+    try {
+      setIsSavingPdf(true);
+      await saveElementAsPdf(invoiceRef.current, `Invoice_${order.order_number}.pdf`, {
+        thermal: printFormat === 'THERMAL',
+      });
+    } catch (err) {
+      console.error('Failed to save invoice PDF:', err);
+      alert('Failed to save PDF. Please try Print -> Save as PDF.');
+    } finally {
+      setIsSavingPdf(false);
+    }
+  };
+
   const handlePrint = () => {
     if (!invoiceRef.current) {
       window.print();
       return;
     }
 
-    // Clean up any previous print iframes
-    const oldFrame = document.getElementById('invoice-print-frame');
-    if (oldFrame) oldFrame.remove();
-
-    const iframe = document.createElement('iframe');
-    iframe.id = 'invoice-print-frame';
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = 'none';
-    iframe.style.visibility = 'hidden';
-    document.body.appendChild(iframe);
-
-    const doc = iframe.contentWindow?.document;
-    if (!doc) {
-      window.print();
-      return;
-    }
-
     const isThermal = printFormat === 'THERMAL';
     const invoiceHtml = invoiceRef.current.innerHTML;
+    const basePx = isThermal ? fp.thermalBase : fp.a4Base;
 
-    doc.open();
-    doc.write(`
+    const fullHtml = `
       <!DOCTYPE html>
       <html>
         <head>
@@ -101,15 +119,20 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
               -webkit-print-color-adjust: exact !important;
               print-color-adjust: exact !important;
             }
+            html {
+              font-size: ${basePx}px;
+            }
             html, body {
               margin: 0;
-              padding: ${isThermal ? '2mm' : '6mm'};
+              padding: ${isThermal ? '1.5mm 2mm' : '6mm'};
               background: #ffffff;
-              color: #0f172a;
-              font-family: ${isThermal ? 'monospace, system-ui, sans-serif' : 'system-ui, -apple-system, sans-serif'};
-              font-size: ${isThermal ? '11px' : '12px'};
-              line-height: 1.35;
-              width: ${isThermal ? '76mm' : '100%'};
+              color: ${isThermal ? '#000000' : '#0f172a'};
+              font-family: ${isThermal ? "'Segoe UI', Arial, Helvetica, sans-serif" : "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"};
+              font-size: ${basePx}px;
+              font-weight: ${isThermal ? '600' : '400'};
+              font-variant-numeric: tabular-nums;
+              line-height: 1.38;
+              width: ${isThermal ? '74mm' : '100%'};
             }
             table {
               width: 100%;
@@ -128,16 +151,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
           ${invoiceHtml}
         </body>
       </html>
-    `);
-    doc.close();
+    `;
 
-    setTimeout(() => {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-      setTimeout(() => {
-        iframe.remove();
-      }, 3000);
-    }, 200);
+    void printHtmlDocument(fullHtml, 'invoice-print-frame');
   };
 
   const [isSendingWhatsAppFile, setIsSendingWhatsAppFile] = useState(false);
@@ -208,6 +224,39 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
     } catch (err: unknown) {
       setWhatsAppFileStatus(null);
       alert('Failed to send WhatsApp text bill: ' + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setIsSendingWhatsAppFile(false);
+    }
+  };
+
+  const handleWhatsAppSendQr = async () => {
+    const custName = customer?.name || order.customer_details?.name || 'Valued Customer';
+    const custPhone = customer?.phone || order.customer_details?.phone;
+    if (!custPhone) {
+      alert('This customer does not have a phone number entered.');
+      return;
+    }
+    setIsSendingWhatsAppFile(true);
+    setWhatsAppFileStatus('Sending Payment QR...');
+    try {
+      const res = await sendPaymentQrViaBridge({
+        phone: custPhone,
+        qrData: qrUrl,
+        upiId: storeUpi,
+        customerName: custName,
+        dueAmount: totalAccountDue,
+        orderNumber: order.order_number,
+      });
+      if (res.success) {
+        setWhatsAppFileStatus('QR Sent');
+        setTimeout(() => setWhatsAppFileStatus(null), 4000);
+      } else {
+        setWhatsAppFileStatus(null);
+        handleBridgeError(res.error || 'Failed to send Payment QR.');
+      }
+    } catch (err: unknown) {
+      setWhatsAppFileStatus(null);
+      alert('Failed to send Payment QR: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
       setIsSendingWhatsAppFile(false);
     }
@@ -342,11 +391,12 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
           }
 
           .thermal-mode {
-            width: 80mm !important;
-            max-width: 80mm !important;
+            width: 74mm !important;
+            max-width: 74mm !important;
             padding: 2mm !important;
             margin: 0 auto !important;
-            font-size: 11px !important;
+            font-size: ${fp.thermalBase}px !important;
+            color: #000000 !important;
           }
         }
       `}</style>
@@ -412,7 +462,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
             >
               <button
                 type="button"
-                onClick={() => setPrintFormat('A4')}
+                onClick={() => {
+                  setPrintFormat('A4');
+                  localStorage.setItem('zamzam_bill_print_format', 'A4');
+                }}
                 style={{
                   padding: '0.25rem 0.55rem',
                   fontSize: '0.72rem',
@@ -432,7 +485,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
               </button>
               <button
                 type="button"
-                onClick={() => setPrintFormat('THERMAL')}
+                onClick={() => {
+                  setPrintFormat('THERMAL');
+                  localStorage.setItem('zamzam_bill_print_format', 'THERMAL');
+                }}
                 style={{
                   padding: '0.25rem 0.55rem',
                   fontSize: '0.72rem',
@@ -450,6 +506,43 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                 <Receipt size={12} />
                 <span>80mm POS Slip</span>
               </button>
+            </div>
+
+            {/* Print Font Size Selector */}
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                background: '#1e293b',
+                borderRadius: '4px',
+                padding: '2px',
+                border: '1px solid #334155',
+                gap: '2px',
+              }}
+              title="Bill print text size"
+            >
+              {(['NORMAL', 'LARGE', 'XL'] as const).map((sz) => (
+                <button
+                  key={sz}
+                  type="button"
+                  onClick={() => {
+                    setBillFontSize(sz);
+                    localStorage.setItem('zamzam_bill_print_font_size', sz);
+                  }}
+                  style={{
+                    padding: '0.22rem 0.45rem',
+                    fontSize: '0.7rem',
+                    fontWeight: 800,
+                    background: billFontSize === sz ? '#0284c7' : 'transparent',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: '3px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {sz === 'NORMAL' ? 'A-' : sz === 'LARGE' ? 'A+' : 'A++'}
+                </button>
+              ))}
             </div>
 
             {/* GST Checkbox */}
@@ -526,6 +619,30 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                 <button
                   type="button"
                   disabled={isSendingWhatsAppFile}
+                  onClick={handleWhatsAppSendQr}
+                  title="Send Payment QR image directly to customer WhatsApp"
+                  style={{
+                    padding: '0.35rem 0.65rem',
+                    background: '#1e3a8a',
+                    color: '#ffffff',
+                    border: '1px solid #3b82f6',
+                    borderRadius: '4px',
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    cursor: isSendingWhatsAppFile ? 'wait' : 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.25rem',
+                    opacity: isSendingWhatsAppFile ? 0.7 : 1,
+                  }}
+                >
+                  <QrCode size={13} />
+                  <span>Send QR</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSendingWhatsAppFile}
                   onClick={handleWhatsAppShare}
                   title="Send Text Only bill summary directly via WhatsApp"
                   style={{
@@ -564,6 +681,30 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                 )}
               </>
             )}
+
+            <button
+              type="button"
+              onClick={handleSavePdf}
+              disabled={isSavingPdf}
+              style={{
+                padding: '0.35rem 0.7rem',
+                background: '#0f766e',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '4px',
+                fontSize: '0.75rem',
+                fontWeight: 700,
+                cursor: isSavingPdf ? 'wait' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                opacity: isSavingPdf ? 0.7 : 1,
+              }}
+              title="Download Invoice as PDF"
+            >
+              {isSavingPdf ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+              <span>{isSavingPdf ? 'Saving...' : 'Save PDF'}</span>
+            </button>
 
             <button
               type="button"
@@ -615,52 +756,54 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
           style={{
             padding: printFormat === 'THERMAL' ? '1rem' : '1.75rem',
             backgroundColor: '#ffffff',
-            color: '#0f172a',
-            fontFamily: printFormat === 'THERMAL' ? 'monospace, system-ui, sans-serif' : 'system-ui, -apple-system, sans-serif',
+            color: printFormat === 'THERMAL' ? '#000000' : '#0f172a',
+            fontFamily: printFormat === 'THERMAL' ? "'Segoe UI', Arial, Helvetica, sans-serif" : 'system-ui, -apple-system, sans-serif',
+            fontSize: `${printFormat === 'THERMAL' ? fp.thermalBase : fp.a4Base}px`,
+            fontVariantNumeric: 'tabular-nums',
           }}
         >
           {printFormat === 'THERMAL' ? (
             /* ─────────────────────────────────────────────────────────────
                FORMAT 1: 80mm THERMAL POS RECEIPT LAYOUT
             ───────────────────────────────────────────────────────────── */
-            <div style={{ maxWidth: '340px', margin: '0 auto', fontSize: '12px', lineHeight: 1.35 }}>
+            <div style={{ maxWidth: '340px', margin: '0 auto', fontSize: `${fp.thermalBase}px`, lineHeight: 1.38, color: '#000000', fontWeight: 600 }}>
               {/* Header */}
-              <div style={{ textAlign: 'center', paddingBottom: '0.75rem', borderBottom: '1px dashed #0f172a' }}>
+              <div style={{ textAlign: 'center', paddingBottom: '0.65rem', borderBottom: '1.5px dashed #000000' }}>
                 <img
                   src="/app-icon.png"
                   alt="Store Logo"
-                  style={{ width: '42px', height: '42px', objectFit: 'contain', margin: '0 auto 0.35rem', display: 'block' }}
+                  style={{ width: '44px', height: '44px', objectFit: 'contain', margin: '0 auto 0.35rem', display: 'block' }}
                   onError={(e) => {
                     (e.currentTarget as HTMLElement).style.display = 'none';
                   }}
                 />
-                <div style={{ fontWeight: 900, fontSize: '15px', letterSpacing: '0.02em', textTransform: 'uppercase' }}>
+                <div style={{ fontWeight: 900, fontSize: `${fp.thermalTitle}px`, letterSpacing: '0.02em', textTransform: 'uppercase' }}>
                   {storeName}
                 </div>
-                <div style={{ fontSize: '11px', color: '#334155', marginTop: '2px' }}>
+                <div style={{ fontSize: `${fp.thermalFooter}px`, fontWeight: 700, color: '#000000', marginTop: '3px' }}>
                   {storeAddress}
                 </div>
-                <div style={{ fontSize: '11px', fontWeight: 700, marginTop: '2px' }}>
+                <div style={{ fontSize: `${fp.thermalBase}px`, fontWeight: 800, marginTop: '3px' }}>
                   Ph: {storePhone}
                 </div>
                 {storeGst && (
-                  <div style={{ fontSize: '11px', fontWeight: 800, marginTop: '2px' }}>
+                  <div style={{ fontSize: `${fp.thermalBase}px`, fontWeight: 800, marginTop: '2px' }}>
                     GSTIN: {storeGst}
                   </div>
                 )}
-                <div style={{ fontWeight: 800, fontSize: '12px', marginTop: '0.5rem', borderTop: '1px solid #0f172a', paddingTop: '0.35rem' }}>
+                <div style={{ fontWeight: 900, fontSize: `${fp.thermalBase + 1}px`, marginTop: '0.5rem', borderTop: '1.5px solid #000000', paddingTop: '0.35rem' }}>
                   TAX INVOICE / POS RECEIPT
                 </div>
               </div>
 
               {/* Order & Customer Metadata */}
-              <div style={{ padding: '0.5rem 0', borderBottom: '1px dashed #0f172a', fontSize: '11px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span>Bill No: <strong>#{order.order_number}</strong></span>
-                  <span>Date: {order.order_date}</span>
+              <div style={{ padding: '0.5rem 0', borderBottom: '1.5px dashed #000000', fontSize: `${fp.thermalBase}px`, fontWeight: 700 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '4px' }}>
+                  <span>Bill: <strong>#{order.order_number}</strong></span>
+                  <span>{order.order_date}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '2px' }}>
-                  <span>Customer: <strong>{cust?.name || 'Customer'}</strong></span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '3px', fontSize: `${fp.thermalBase + 1}px` }}>
+                  <span>Shop: <strong>{cust?.name || 'Customer'}</strong></span>
                 </div>
                 {cust?.phone && <div>Phone: {cust.phone}</div>}
                 {order.route_details?.name && <div>Route: {order.route_details.name}</div>}
@@ -668,25 +811,25 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
               </div>
 
               {/* Itemized Table */}
-              <div style={{ padding: '0.5rem 0', borderBottom: '1px dashed #0f172a' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, borderBottom: '1px solid #0f172a', paddingBottom: '3px', fontSize: '11px' }}>
-                  <span style={{ width: '45%' }}>Item</span>
+              <div style={{ padding: '0.5rem 0', borderBottom: '1.5px dashed #000000' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, borderBottom: '1.5px solid #000000', paddingBottom: '4px', fontSize: `${fp.thermalBase}px` }}>
+                  <span style={{ width: '43%' }}>Item</span>
                   <span style={{ width: '15%', textAlign: 'right' }}>Qty</span>
                   <span style={{ width: '20%', textAlign: 'right' }}>Rate</span>
-                  <span style={{ width: '20%', textAlign: 'right' }}>Total</span>
+                  <span style={{ width: '22%', textAlign: 'right' }}>Total</span>
                 </div>
                 {order.items.map((it) => (
-                  <div key={it.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', fontSize: '11px' }}>
-                    <span style={{ width: '45%', fontWeight: 600 }}>{it.product_details?.name || 'Item'}</span>
-                    <span style={{ width: '15%', textAlign: 'right' }}>{it.quantity}</span>
-                    <span style={{ width: '20%', textAlign: 'right' }}>₹{Number(it.unit_price).toFixed(2)}</span>
-                    <span style={{ width: '20%', textAlign: 'right', fontWeight: 700 }}>₹{Number(it.subtotal).toFixed(2)}</span>
+                  <div key={it.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', fontSize: `${fp.thermalBase}px`, fontWeight: 700 }}>
+                    <span style={{ width: '43%', fontWeight: 800 }}>{it.product_details?.name || 'Item'}</span>
+                    <span style={{ width: '15%', textAlign: 'right', fontWeight: 800 }}>{it.quantity}</span>
+                    <span style={{ width: '20%', textAlign: 'right' }}>₹{Number(it.unit_price).toFixed(0)}</span>
+                    <span style={{ width: '22%', textAlign: 'right', fontWeight: 900 }}>₹{Number(it.subtotal).toFixed(0)}</span>
                   </div>
                 ))}
               </div>
 
               {/* Totals Breakdown */}
-              <div style={{ padding: '0.5rem 0', borderBottom: '1px dashed #0f172a', fontSize: '11px' }}>
+              <div style={{ padding: '0.5rem 0', borderBottom: '1.5px dashed #000000', fontSize: `${fp.thermalBase}px`, fontWeight: 700 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span>Subtotal:</span>
                   <span>₹{rawItemsTotal.toFixed(2)}</span>
@@ -703,51 +846,63 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                     <span>₹{gstAmount.toFixed(2)}</span>
                   </div>
                 )}
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: '13px', marginTop: '3px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: `${fp.thermalHighlight}px`, marginTop: '4px' }}>
                   <span>CURRENT BILL:</span>
                   <span>₹{summary.billTotal.toFixed(2)}</span>
                 </div>
-                {summary.prevDue > 0 && (
+                {summary.prevDue !== 0 && (
                   <>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '3px', color: '#b91c1c' }}>
-                      <span>Previous Due:</span>
-                      <span>₹{summary.prevDue.toFixed(2)}</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '4px', fontWeight: 800 }}>
+                      <span>{summary.prevDue < 0 ? 'Previous Advance:' : 'Previous Due:'}</span>
+                      <span>{summary.prevDue < 0 ? `-₹${Math.abs(summary.prevDue).toFixed(2)}` : `₹${summary.prevDue.toFixed(2)}`}</span>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, marginTop: '2px' }}>
-                      <span>Bill + Pre Due:</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, marginTop: '3px' }}>
+                      <span>{summary.prevDue < 0 ? 'Net After Advance:' : 'Bill + Pre Due:'}</span>
                       <span>₹{summary.billPlusPreDue.toFixed(2)}</span>
                     </div>
                   </>
                 )}
                 {summary.cashPaid > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '2px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '3px' }}>
                     <span>Cash Paid:</span>
                     <span>-₹{summary.cashPaid.toFixed(2)}</span>
                   </div>
                 )}
                 {summary.gpayPaid > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '2px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '3px' }}>
                     <span>GPay / UPI Paid:</span>
                     <span>-₹{summary.gpayPaid.toFixed(2)}</span>
                   </div>
                 )}
                 {summary.totalPaid > 0 && summary.cashPaid === 0 && summary.gpayPaid === 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '2px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '3px' }}>
                     <span>Paid Amount:</span>
                     <span>-₹{summary.totalPaid.toFixed(2)}</span>
                   </div>
                 )}
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: '13px', marginTop: '3px', borderTop: '1px solid #0f172a', paddingTop: '3px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: `${fp.thermalHighlight + 1}px`, marginTop: '5px', borderTop: '1.5px solid #000000', paddingTop: '5px' }}>
                   <span>NET ACCOUNT DUE:</span>
                   <span>₹{totalAccountDue.toFixed(2)}</span>
                 </div>
               </div>
 
               {/* Thermal Footer */}
-              <div style={{ textAlign: 'center', paddingTop: '0.65rem', fontSize: '10px', color: '#334155' }}>
+              <div style={{ textAlign: 'center', paddingTop: '0.65rem', fontSize: `${fp.thermalFooter}px`, fontWeight: 700, color: '#000000' }}>
+                {qrCodeDataUrl && (
+                  <div style={{ margin: '0.6rem auto', textAlign: 'center' }}>
+                    <img
+                      src={qrCodeDataUrl}
+                      alt="Scan & Pay QR"
+                      style={{ width: '132px', height: '132px', display: 'block', margin: '0 auto', border: '1.5px solid #000000', padding: '4px', background: '#ffffff' }}
+                    />
+                    <div style={{ fontSize: `${Math.max(12, fp.thermalFooter)}px`, fontWeight: 900, marginTop: '4px' }}>
+                      Scan &amp; Pay
+                    </div>
+                  </div>
+                )}
                 {storeUpi && <div>UPI: <strong>{storeUpi}</strong></div>}
-                <div style={{ marginTop: '3px' }}>{storeFooterNotes}</div>
-                <div style={{ marginTop: '6px', fontWeight: 700 }}>* Thank You — Visit Again *</div>
+                <div style={{ marginTop: '4px' }}>{storeFooterNotes}</div>
+                <div style={{ marginTop: '6px', fontWeight: 900 }}>* Thank You — Visit Again *</div>
               </div>
             </div>
           ) : (
@@ -910,15 +1065,31 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                       background: '#f8fafc',
                       borderRadius: '6px',
                       border: '1px solid #cbd5e1',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.75rem',
                     }}
                   >
-                    <div style={{ fontWeight: 800, textTransform: 'uppercase', color: '#0f172a', marginBottom: '3px', fontSize: '0.74rem' }}>
-                      Payment Methods & Terms:
+                    <div>
+                      <div style={{ fontWeight: 800, textTransform: 'uppercase', color: '#0f172a', marginBottom: '3px', fontSize: '0.74rem' }}>
+                        Payment Methods & Terms:
+                      </div>
+                      <div>Cash on Delivery or UPI to authorized distribution driver.</div>
+                      {storeUpi && (
+                        <div style={{ marginTop: '4px', fontWeight: 700, color: '#0f172a' }}>
+                          UPI / VPA: <span style={{ fontFamily: 'monospace', color: '#b91c1c' }}>{storeUpi}</span>
+                        </div>
+                      )}
                     </div>
-                    <div>Cash on Delivery or UPI to authorized distribution driver.</div>
-                    {storeUpi && (
-                      <div style={{ marginTop: '4px', fontWeight: 700, color: '#0f172a' }}>
-                        UPI / VPA: <span style={{ fontFamily: 'monospace', color: '#b91c1c' }}>{storeUpi}</span>
+                    {qrCodeDataUrl && (
+                      <div style={{ textAlign: 'center', flexShrink: 0 }}>
+                        <img
+                          src={qrCodeDataUrl}
+                          alt="Scan & Pay QR"
+                          style={{ width: '112px', height: '112px', display: 'block', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#ffffff', padding: '4px' }}
+                        />
+                        <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#0f172a', marginTop: '3px' }}>Scan &amp; Pay</div>
                       </div>
                     )}
                   </div>
@@ -970,14 +1141,16 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                   </div>
 
                   <div style={{ borderTop: '1px dashed #cbd5e1', marginTop: '0.45rem', paddingTop: '0.4rem', display: 'flex', flexDirection: 'column', gap: '0.28rem' }}>
-                    {summary.prevDue > 0 && (
+                    {summary.prevDue !== 0 && (
                       <>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: '#475569' }}>
-                          <span>Previous Outstanding Due:</span>
-                          <span style={{ fontFamily: 'monospace', color: '#b91c1c', fontWeight: 700 }}>₹{summary.prevDue.toFixed(2)}</span>
+                          <span>{summary.prevDue < 0 ? 'Previous Advance Credit:' : 'Previous Outstanding Due:'}</span>
+                          <span style={{ fontFamily: 'monospace', color: summary.prevDue < 0 ? '#15803d' : '#b91c1c', fontWeight: 700 }}>
+                            {summary.prevDue < 0 ? `-₹${Math.abs(summary.prevDue).toFixed(2)}` : `₹${summary.prevDue.toFixed(2)}`}
+                          </span>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: '#0f172a', fontWeight: 700 }}>
-                          <span>Bill + Previous Due:</span>
+                          <span>{summary.prevDue < 0 ? 'Net After Advance:' : 'Bill + Previous Due:'}</span>
                           <span style={{ fontFamily: 'monospace' }}>₹{summary.billPlusPreDue.toFixed(2)}</span>
                         </div>
                       </>

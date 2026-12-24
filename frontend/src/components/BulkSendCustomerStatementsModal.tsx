@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Customer, Route } from '../types';
 import { useSettings } from '../context/SettingsContext';
+import { useQrCodeDataUrl } from '../utils/qrCode';
 import {
   MessageCircle,
   Send,
@@ -54,7 +55,8 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
   onClose,
   onRefresh,
 }) => {
-  const { businessName, businessPhone, gstNumber, settings } = useSettings();
+  const { businessName, businessPhone, gstNumber, invoiceQrUrl, settings } = useSettings();
+  const qrCodeDataUrl = useQrCodeDataUrl(settings?.invoice_qr_url !== undefined ? settings.invoice_qr_url : invoiceQrUrl, 200);
 
   // Mode & Filters
   const [reportType, setReportType] = useState<'DUE_REMINDER' | 'THIS_MONTH' | 'TODAY'>('THIS_MONTH');
@@ -1308,11 +1310,21 @@ export const BulkSendCustomerStatementsModal: React.FC<BulkSendCustomerStatement
             </div>
           </div>
 
-          {/* Footer Notes & Signatory */}
-          <div style={{ marginTop: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', fontSize: '0.76rem', color: '#64748b' }}>
-            <div style={{ fontStyle: 'italic', maxWidth: '65%', lineHeight: 1.4 }}>
+          {/* Footer Notes, QR Code & Signatory */}
+          <div style={{ marginTop: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: '1rem', fontSize: '0.76rem', color: '#64748b' }}>
+            <div style={{ fontStyle: 'italic', maxWidth: '58%', lineHeight: 1.4 }}>
               * Computer generated account statement. Thank you for your continued partnership with {storeName}.
             </div>
+            {qrCodeDataUrl && (
+              <div style={{ textAlign: 'center', flexShrink: 0 }}>
+                <img
+                  src={qrCodeDataUrl}
+                  alt="Scan & Pay QR"
+                  style={{ width: '108px', height: '108px', display: 'block', margin: '0 auto', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#ffffff', padding: '4px' }}
+                />
+                <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#0f172a', marginTop: '3px' }}>Scan &amp; Pay</div>
+              </div>
+            )}
             <div style={{ textAlign: 'center', borderTop: '1px solid #cbd5e1', paddingTop: '6px', minWidth: '150px' }}>
               <span style={{ fontWeight: 700, fontSize: '0.72rem', color: '#334155' }}>Authorized Signatory</span>
             </div>

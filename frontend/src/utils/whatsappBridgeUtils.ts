@@ -5,6 +5,7 @@
  */
 
 import { toJpeg } from 'html-to-image';
+import { DEFAULT_PAYMENT_QR_DATA, DEFAULT_UPI_ID, generateQrCodeDataUrl } from './qrCode';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 
@@ -413,6 +414,112 @@ export async function sendWhatsAppTextMessageViaBridge({
     };
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : 'Unknown error during WhatsApp text sending.';
+    return { success: false, error: errorMsg };
+  }
+}
+
+/**
+ * Send the Payment QR image (HDFC SmartHub Vyapar card or custom Settings QR) via WhatsApp Bridge.
+ */
+export async function sendPaymentQrViaBridge({
+  phone,
+  qrData,
+  upiId,
+  customerName,
+  dueAmount,
+  orderNumber,
+}: {
+  phone: string;
+  qrData?: string;
+  upiId?: string;
+  customerName?: string;
+  dueAmount?: number;
+  orderNumber?: string;
+}): Promise<{ success: boolean; messageId?: string; error?: string }> {
+  try {
+    const status = await checkWhatsAppBridgeStatus();
+    const bridgeUrl = getWhatsAppBridgeBaseUrl();
+    if (!status.connected) {
+      return {
+        success: false,
+        error: status.hasQr
+          ? 'WhatsApp is not linked on your laptop/server yet. Please scan the QR code first.'
+          : `WhatsApp bridge is starting or not reachable at ${bridgeUrl}. Please wait a few seconds or open WhatsApp QR to connect.`,
+      };
+    }
+
+    const effectiveQr = (qrData || '').trim() || DEFAULT_PAYMENT_QR_DATA;
+    const effectiveUpi = (upiId || '').trim() || DEFAULT_UPI_ID;
+
+    let base64Data = '';
+    let filename = 'Zamzam_Payment_QR.jpg';
+    let mimetype = 'image/jpeg';
+
+    if (effectiveQr === DEFAULT_PAYMENT_QR_DATA) {
+      try {
+        const imgResp = await fetch('/payment-qr.jpg');
+        if (imgResp.ok) {
+          const blob = await imgResp.blob();
+          base64Data = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(String(reader.result || ''));
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+          });
+        }
+      } catch {
+        // fallback to generated QR PNG below
+      }
+    }
+
+    if (!base64Data) {
+      base64Data = await generateQrCodeDataUrl(effectiveQr, 360);
+      filename = 'Zamzam_Payment_QR.png';
+      mimetype = 'image/png';
+    }
+
+    if (!base64Data) {
+      return { success: false, error: 'Payment QR code is not configured in Settings.' };
+    }
+
+    const lines = ['*ZAMZAM FOODS — SCAN & PAY*'];
+    if (customerName) lines.push(`Shop: *${customerName}*`);
+    if (orderNumber) lines.push(`Bill No: *#${orderNumber}*`);
+    if (dueAmount !== undefined && !isNaN(dueAmount) && dueAmount > 0) {
+      lines.push(`Payable Due: *₹${dueAmount.toFixed(2)}*`);
+    }
+    if (effectiveUpi) lines.push(`UPI ID: \`${effectiveUpi}\``);
+    lines.push('Scan this QR code using GPay, PhonePe, Paytm, or any UPI app.');
+
+    const response = await fetch(`${bridgeUrl}/send-file`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(45000),
+      body: JSON.stringify({
+        phone,
+        base64: base64Data,
+        filename,
+        mimetype,
+        caption: lines.join('\n'),
+      }),
+    });
+
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      return {
+        success: false,
+        error: result.error || 'Failed to send Payment QR via WhatsApp Bridge.',
+      };
+    }
+
+    return {
+      success: true,
+      messageId: result.messageId,
+    };
+  } catch (err: unknown) {
+    const errorMsg = err instanceof Error ? err.message : 'Unknown error sending Payment QR.';
     return { success: false, error: errorMsg };
   }
 }

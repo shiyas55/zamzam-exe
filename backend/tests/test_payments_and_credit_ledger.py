@@ -430,3 +430,69 @@ class PaymentAndCreditLedgerTests(APITestCase):
 
         bal = self.client.get("/api/v1/customers/balances-for-date/?date=2026-12-10")
         self.assertEqual(Decimal(bal.data[str(self.shop.id)]), Decimal("1500.00"))
+
+    def test_sync_daily_payment_swap_cash_gpay_and_advance_carryover(self):
+        """Swapping GPay <-> Cash via sync-daily-payment must never lose payment subtraction, and negative advances carry forward."""
+        self.client.force_authenticate(user=self.owner)
+
+        # Dec 14: Order 270.00, pay GPay 270.00, then swap to Cash 270.00 + extra 100.00 advance
+        o1 = self.client.post("/api/v1/orders/", {
+            "customer_id": str(self.shop.id),
+            "order_date": "2026-12-14",
+            "items": [{"product_id": str(self.product.id), "quantity": 10}],  # 350.00
+        }, format="json")
+        self.assertEqual(o1.status_code, status.HTTP_201_CREATED)
+        order_id = o1.data["id"]
+
+        r1 = self.client.post("/api/v1/payments/sync-daily-payment/", {
+            "customer_id": str(self.shop.id),
+            "date": "2026-12-14",
+            "cash_amount": "0.00",
+            "gpay_amount": "350.00",
+            "order_id": order_id,
+        }, format="json")
+        self.assertEqual(r1.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(r1.data["current_balance"]), Decimal("0.00"))
+
+        # Swap GPay -> Cash 450.00 (100.00 overpayment / advance)
+        r2 = self.client.post("/api/v1/payments/sync-daily-payment/", {
+            "customer_id": str(self.shop.id),
+            "date": "2026-12-14",
+            "cash_amount": "450.00",
+            "gpay_amount": "0.00",
+            "order_id": order_id,
+        }, format="json")
+        self.assertEqual(r2.status_code, status.HTTP_200_OK)
+        self.assertEqual(Decimal(r2.data["current_balance"]), Decimal("-100.00"))
+
+        self.shop.refresh_from_db()
+        self.assertEqual(self.shop.current_balance, Decimal("-100.00"))
+
+        # Dec 15 opening balance must preserve -100.00 advance credit (never clamp to 0.00)
+        bal_15 = self.client.get("/api/v1/customers/balances-for-date/?date=2026-12-15")
+        self.assertEqual(Decimal(bal_15.data[str(self.shop.id)]), Decimal("-100.00"))
+
+    def test_reconcile_balances_and_invoice_qr_url_setting(self):
+        """Reconcile fixes drifted Customer.current_balance and SystemSettings persists invoice_qr_url."""
+        self.client.force_authenticate(user=self.owner)
+
+        self.client.post("/api/v1/orders/", {
+            "customer_id": str(self.shop.id),
+            "order_date": "2026-12-14",
+            "items": [{"product_id": str(self.product.id), "quantity": 10}],  # 350.00
+        }, format="json")
+        # Simulate historical drift
+        self.shop.current_balance = Decimal("999.00")
+        self.shop.save(update_fields=["current_balance"])
+
+        rec = self.client.post("/api/v1/customers/reconcile-balances/", {}, format="json")
+        self.assertEqual(rec.status_code, status.HTTP_200_OK)
+        self.assertEqual(rec.data["fixed_count"], 1)
+        self.shop.refresh_from_db()
+        self.assertEqual(self.shop.current_balance, Decimal("350.00"))
+
+        patch_res = self.client.patch("/api/v1/settings/", {
+            "invoice_qr_url": "https://zamzamfoods.example.com/pay",
+        }, format="json")
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_res.data["invoice_qr_url"], "https://zamzamfoods.example.com/pay")

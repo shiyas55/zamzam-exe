@@ -4,6 +4,7 @@
  * Dynamically pulls business name, phone, GSTIN, store address, and UPI ID from system settings.
  */
 import { BRAND_CONFIG } from '../config/brandConfig';
+import { DEFAULT_UPI_ID } from './qrCode';
 
 export interface DynamicStoreInfo {
   businessName: string;
@@ -49,7 +50,9 @@ export function getDynamicStoreInfo(override?: Partial<DynamicStoreInfo>): Dynam
   const upiId =
     override?.upiId?.trim() ||
     cached?.upi_id?.trim() ||
-    '';
+    DEFAULT_UPI_ID;
+
+  const qrUrlRaw = (cached?.invoice_qr_url || '').trim();
 
   const email =
     override?.email?.trim() ||
@@ -64,6 +67,19 @@ export function getDynamicStoreInfo(override?: Partial<DynamicStoreInfo>): Dynam
     upiId,
     email,
   };
+}
+
+function getPaymentQrUrlLine(): string {
+  try {
+    const raw = localStorage.getItem('zamzam_system_settings');
+    if (raw) {
+      const qr = (JSON.parse(raw)?.invoice_qr_url || '').trim();
+      if (/^https?:\/\//i.test(qr)) {
+        return `Payment Link: ${qr}\n`;
+      }
+    }
+  } catch {}
+  return '';
 }
 
 // Backward-compatible exports
@@ -138,15 +154,19 @@ export function computeBillSummary(input: {
   paidAmount?: number | string;
 }): BillSummaryCalc {
   const round2 = (n: number) => Math.round((Math.max(0, n) + Number.EPSILON) * 100) / 100;
+  const roundSigned2 = (n: number) => {
+    const rounded = Math.round((n + Number.EPSILON) * 100) / 100;
+    return Object.is(rounded, -0) ? 0 : rounded;
+  };
   const billTotal = round2(Number(input.billTotal || 0));
   const discount = round2(Number(input.discount || 0));
   const gst = round2(Number(input.gst || 0));
-  const prevDue = round2(Number(input.prevDue || 0));
+  const prevDue = roundSigned2(Number(input.prevDue || 0));
   const cashPaid = round2(Number(input.cashPaid || 0));
   const gpayPaid = round2(Number(input.gpayPaid || 0));
   const totalPaid = round2(Math.max(cashPaid + gpayPaid, Number(input.paidAmount || 0)));
-  const billPlusPreDue = round2(prevDue + billTotal);
-  const netAccountDue = round2(Math.max(0, billPlusPreDue - totalPaid));
+  const billPlusPreDue = roundSigned2(prevDue + billTotal);
+  const netAccountDue = roundSigned2(billPlusPreDue - totalPaid);
   return {
     billTotal,
     discount,
@@ -183,6 +203,9 @@ export function generateInvoiceCaption(data: Omit<InvoiceShareData, 'items'>): s
   if (s.prevDue > 0) {
     lines.push(`Previous Due: ₹${s.prevDue.toFixed(2)}`);
     lines.push(`Bill + Pre Due: ₹${s.billPlusPreDue.toFixed(2)}`);
+  } else if (s.prevDue < 0) {
+    lines.push(`Previous Advance: -₹${Math.abs(s.prevDue).toFixed(2)}`);
+    lines.push(`Net After Advance: ₹${s.billPlusPreDue.toFixed(2)}`);
   }
   if (s.cashPaid > 0) lines.push(`Cash Paid: -₹${s.cashPaid.toFixed(2)}`);
   if (s.gpayPaid > 0) lines.push(`GPay / UPI Paid: -₹${s.gpayPaid.toFixed(2)}`);
@@ -326,6 +349,7 @@ export function generateBalanceReminderMessage(data: BalanceShareData): string {
   if (store.upiId) {
     text += `\n*Pay via UPI / GPay:* \`${store.upiId}\`\n`;
   }
+  text += getPaymentQrUrlLine();
   text += `--------------------------------\n`;
   text += `Please arrange for settlement at your earliest convenience.\n`;
   text += `For billing inquiries, contact ${store.businessPhone}.\n*${store.businessName}*`;
@@ -385,6 +409,7 @@ export function generateCustomerStatementMessage(data: CustomerStatementShareDat
   if (store.upiId) {
     text += `\n*Pay via UPI / GPay:* \`${store.upiId}\`\n`;
   }
+  text += getPaymentQrUrlLine();
   text += `--------------------------------\n`;
   text += `Thank you for your business!\n*${store.businessName}*\nInquiries: ${store.businessPhone}`;
 

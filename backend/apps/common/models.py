@@ -85,6 +85,14 @@ class ActivityLog(models.Model):
         return f"[{self.timestamp.strftime('%Y-%m-%d %H:%M')}] {self.user_name} ({self.user_role}): {self.summary}"
 
 
+DEFAULT_PAYMENT_QR_DATA = (
+    "0002010102110216440384369851170404165220240369851170061661000303698511780825"
+    "HDFC00000015020009776409426460010A0000005240128vyapar.179079719292@hdfcbank2742"
+    "0010A0000005240124STQD632284317942095475795204541153033565802IN5912ZAMZAM FOODS"
+    "6009KOZHIKODE610667357162400524STQD632284317942095475790708369851176304d5c2"
+)
+
+
 class SystemSettings(TimeStampedUUIDModel):
     """
     Singleton system configuration for Zamzam Foods.
@@ -120,8 +128,14 @@ class SystemSettings(TimeStampedUUIDModel):
     upi_id = models.CharField(
         max_length=100,
         blank=True,
-        default="",
+        default="vyapar.179079719292@hdfcbank",
         help_text="UPI ID (VPA) for digital customer payments (e.g. zamzam@okaxis)"
+    )
+    invoice_qr_url = models.CharField(
+        max_length=500,
+        blank=True,
+        default=DEFAULT_PAYMENT_QR_DATA,
+        help_text="Custom URL or payment QR data encoded into the QR code printed on bills, POS slips, and settlement statements"
     )
     invoice_footer_notes = models.TextField(
         blank=True,

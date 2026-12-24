@@ -1,7 +1,10 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { Customer, CustomerDetailSummary, Order, Payment } from '../types';
 import { openWhatsApp, generateCustomerStatementMessage } from '../utils/whatsappUtils';
-import { sendInvoiceFileViaBridge, getWhatsAppBridgeQrUrl } from '../utils/whatsappBridgeUtils';
+import { sendInvoiceFileViaBridge, sendPaymentQrViaBridge, getWhatsAppBridgeQrUrl } from '../utils/whatsappBridgeUtils';
+import { printHtmlDocument } from '../utils/printHtml';
+import { saveElementAsPdf } from '../utils/pdfExport';
+import { useQrCodeDataUrl } from '../utils/qrCode';
 import { useSettings } from '../context/SettingsContext';
 import {
   Printer,
@@ -19,6 +22,8 @@ import {
   Calendar,
   CheckCircle2,
   AlertCircle,
+  Download,
+  QrCode,
 } from 'lucide-react';
 import { formatCurrency, formatDate } from '../utils/formatters';
 
@@ -40,7 +45,10 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
   onClose,
 }) => {
   const statementRef = useRef<HTMLDivElement>(null);
-  const { isWhatsAppEnabled, gstNumber, businessPhone, businessName, settings } = useSettings();
+  const { isWhatsAppEnabled, gstNumber, businessPhone, businessName, invoiceQrUrl, settings } = useSettings();
+  const qrUrl = (settings?.invoice_qr_url !== undefined ? settings.invoice_qr_url : invoiceQrUrl || '').trim();
+  const qrCodeDataUrl = useQrCodeDataUrl(qrUrl, 200);
+  const [isSavingPdf, setIsSavingPdf] = useState(false);
   const [summary, setSummary] = useState<CustomerDetailSummary | null>(initialSummary || null);
   const [orders, setOrders] = useState<Order[]>(initialOrders || []);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -172,10 +180,23 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
     year: 'numeric',
   });
 
-  // Date Period Calculations
+  // Local YYYY-MM-DD helper (avoids UTC midnight shift in Asia/Kolkata)
+  const toLocalIsoDate = (input?: string | Date): string => {
+    if (!input) return '';
+    if (typeof input === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
+      return input.trim();
+    }
+    const dt = input instanceof Date ? input : new Date(input);
+    if (isNaN(dt.getTime())) return String(input).slice(0, 10);
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
   const now = new Date();
-  const todayIso = now.toISOString().slice(0, 10);
-  const firstDayOfMonthIso = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+  const todayIso = toLocalIsoDate(now);
+  const firstDayOfMonthIso = toLocalIsoDate(new Date(now.getFullYear(), now.getMonth(), 1));
 
   let periodStartDate = '';
   let periodEndDate = todayIso;
@@ -196,13 +217,19 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
     periodLabel = `Custom Statement (${customStartDate || 'Start'} to ${customEndDate || 'Today'})`;
   }
 
-  // Transactions within selected date period
+  // Transactions within selected date period (using local IST date)
   const periodTransactions = transactions.filter((t) => {
     if (!t.date) return period === 'ALL';
-    const txDateIso = String(t.date).slice(0, 10);
+    const txDateIso = toLocalIsoDate(t.date);
     if (periodStartDate && txDateIso < periodStartDate) return false;
     if (periodEndDate && txDateIso > periodEndDate) return false;
     return true;
+  });
+
+  const afterPeriodTransactions = period === 'ALL' ? [] : transactions.filter((t) => {
+    if (!t.date) return false;
+    const txDateIso = toLocalIsoDate(t.date);
+    return Boolean(periodEndDate && txDateIso > periodEndDate);
   });
 
   const periodPurchases = periodTransactions
@@ -213,8 +240,30 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
     .filter((t) => t.type === 'PAYMENT')
     .reduce((acc, t) => acc + (t.credit || 0), 0);
 
-  const openingDue = period === 'ALL' ? 0 : Math.max(0, balance - (periodPurchases - periodPayments));
-  const closingDue = period === 'ALL' ? balance : Math.max(0, openingDue + periodPurchases - periodPayments);
+  const afterPurchases = afterPeriodTransactions
+    .filter((t) => t.type === 'ORDER')
+    .reduce((acc, t) => acc + (t.debit || 0), 0);
+
+  const afterPayments = afterPeriodTransactions
+    .filter((t) => t.type === 'PAYMENT')
+    .reduce((acc, t) => acc + (t.credit || 0), 0);
+
+  const closingDue = period === 'ALL' ? balance : balance - (afterPurchases - afterPayments);
+  const openingDue = period === 'ALL' ? 0 : closingDue - (periodPurchases - periodPayments);
+
+  const handleSavePdf = async () => {
+    if (!statementRef.current || isSavingPdf) return;
+    try {
+      setIsSavingPdf(true);
+      const safeName = (customer.name || 'Customer').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      await saveElementAsPdf(statementRef.current, `Statement_${safeName}_${periodEndDate || todayIso}.pdf`);
+    } catch (err) {
+      console.error('Failed to save statement PDF:', err);
+      alert('Failed to save PDF. Please try Print -> Save as PDF.');
+    } finally {
+      setIsSavingPdf(false);
+    }
+  };
 
   const handlePrint = () => {
     if (!statementRef.current) {
@@ -222,30 +271,8 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
       return;
     }
 
-    const oldFrame = document.getElementById('statement-print-frame');
-    if (oldFrame) oldFrame.remove();
-
-    const iframe = document.createElement('iframe');
-    iframe.id = 'statement-print-frame';
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = 'none';
-    iframe.style.visibility = 'hidden';
-    document.body.appendChild(iframe);
-
-    const doc = iframe.contentWindow?.document;
-    if (!doc) {
-      window.print();
-      return;
-    }
-
     const statementHtml = statementRef.current.innerHTML;
-
-    doc.open();
-    doc.write(`
+    const fullHtml = `
       <!DOCTYPE html>
       <html>
         <head>
@@ -266,8 +293,8 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
               background: #ffffff;
               color: #0f172a;
               font-family: system-ui, -apple-system, sans-serif;
-              font-size: 12px;
-              line-height: 1.35;
+              font-size: 13px;
+              line-height: 1.4;
               width: 100%;
             }
             table {
@@ -287,16 +314,40 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
           ${statementHtml}
         </body>
       </html>
-    `);
-    doc.close();
+    `;
 
-    setTimeout(() => {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-      setTimeout(() => {
-        iframe.remove();
-      }, 3000);
-    }, 200);
+    void printHtmlDocument(fullHtml, 'statement-print-frame');
+  };
+
+  const handleWhatsAppSendQr = async () => {
+    const custPhone = customer.phone;
+    if (!custPhone || custPhone.trim().length < 7) {
+      alert('This customer shop does not have a valid phone number entered.');
+      return;
+    }
+    setIsSendingWhatsAppFile(true);
+    setWhatsAppFileStatus('Sending Payment QR...');
+    try {
+      const res = await sendPaymentQrViaBridge({
+        phone: custPhone,
+        qrData: qrUrl,
+        upiId: storeUpi,
+        customerName: customer.name,
+        dueAmount: closingDue,
+      });
+      if (res.success) {
+        setWhatsAppFileStatus('✅ Payment QR Sent!');
+        setTimeout(() => setWhatsAppFileStatus(null), 4000);
+      } else {
+        setWhatsAppFileStatus(null);
+        alert(res.error || 'Failed to send Payment QR.');
+      }
+    } catch (err: unknown) {
+      setWhatsAppFileStatus(null);
+      alert('Failed to send Payment QR: ' + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setIsSendingWhatsAppFile(false);
+    }
   };
 
   const handleWhatsAppSendFile = async (format: 'IMAGE' | 'PDF' = 'IMAGE') => {
@@ -558,6 +609,52 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
             >
               <FileText size={13} />
               <span>Send PDF</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleWhatsAppSendQr}
+              disabled={loading || isSendingWhatsAppFile}
+              style={{
+                padding: '0.35rem 0.65rem',
+                background: '#1e3a8a',
+                color: '#ffffff',
+                border: '1px solid #3b82f6',
+                borderRadius: '4px',
+                fontSize: '0.75rem',
+                fontWeight: 700,
+                cursor: loading || isSendingWhatsAppFile ? 'wait' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+              }}
+              title="Send Payment QR image directly via WhatsApp"
+            >
+              <QrCode size={13} />
+              <span>Send QR</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSavePdf}
+              disabled={loading || isSavingPdf}
+              style={{
+                padding: '0.35rem 0.65rem',
+                background: '#0f766e',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '4px',
+                fontSize: '0.75rem',
+                fontWeight: 700,
+                cursor: loading || isSavingPdf ? 'wait' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+              }}
+              title="Save Statement / Settlement as PDF"
+            >
+              {isSavingPdf ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+              <span>{isSavingPdf ? 'Saving...' : 'Save PDF'}</span>
             </button>
 
             <button
@@ -1013,13 +1110,15 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
             </table>
           </div>
 
-          {/* Statement Disclaimer & Signatures */}
+          {/* Statement Disclaimer, QR Code & Signatures */}
           <div
             style={{
               paddingTop: '1.25rem',
               borderTop: '1px solid #cbd5e1',
               display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
+              gridTemplateColumns: qrCodeDataUrl ? '1fr auto 1fr' : '1fr 1fr',
+              alignItems: 'end',
+              gap: '1rem',
               textAlign: 'center',
               fontSize: '0.76rem',
               color: '#475569',
@@ -1031,6 +1130,16 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
                 Customer Confirmation & Seal
               </div>
             </div>
+            {qrCodeDataUrl && (
+              <div style={{ textAlign: 'center' }}>
+                <img
+                  src={qrCodeDataUrl}
+                  alt="Scan & Pay QR"
+                  style={{ width: '112px', height: '112px', display: 'block', margin: '0 auto', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#ffffff', padding: '4px' }}
+                />
+                <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0f172a', marginTop: '3px' }}>Scan &amp; Pay</div>
+              </div>
+            )}
             <div>
               <div style={{ height: '44px' }} />
               <div style={{ borderTop: '1px dashed #94a3b8', paddingTop: '4px', fontWeight: 700, color: '#b91c1c' }}>

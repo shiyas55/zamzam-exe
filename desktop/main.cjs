@@ -211,6 +211,43 @@ if (single) app.whenReady().then(async () => {
     if (window && !window.isDestroyed()) window.hide();
   });
   ipcMain.on('zamzam:quit-app', () => { app.quit(); });
+  ipcMain.handle('zamzam:print-html', async (_event, rawHtml) => {
+    let html = String(rawHtml || '');
+    try {
+      const iconPath = app.isPackaged
+        ? path.join(process.resourcesPath, 'frontend', 'app-icon.png')
+        : path.join(root, 'frontend', 'public', 'app-icon.png');
+      if (fs.existsSync(iconPath)) {
+        const dataUri = `data:image/png;base64,${fs.readFileSync(iconPath).toString('base64')}`;
+        html = html.replace(/src=["']\/app-icon\.png["']/g, `src="${dataUri}"`);
+      }
+    } catch { /* ignore icon inline failure */ }
+
+    const printWin = new BrowserWindow({
+      show: false,
+      parent: window && !window.isDestroyed() ? window : undefined,
+      width: 900,
+      height: 1100,
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: undefined },
+    });
+    const cleanup = () => {
+      if (!printWin.isDestroyed()) printWin.close();
+    };
+    try {
+      await printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      printWin.webContents.setZoomFactor(1);
+      await new Promise(resolve => setTimeout(resolve, 120));
+      return await new Promise((resolve) => {
+        printWin.webContents.print({ silent: false, printBackground: true }, (success, failureReason) => {
+          cleanup();
+          resolve({ success: Boolean(success), failureReason: failureReason || '' });
+        });
+      });
+    } catch (err) {
+      cleanup();
+      return { success: false, failureReason: err?.message || 'Print failed' };
+    }
+  });
 
   window = new BrowserWindow({ title: 'Zamzam Foods', width: 1440, height: 920, minWidth: 960, minHeight: 680,
     fullscreen: prefs.fullscreen, autoHideMenuBar: true,

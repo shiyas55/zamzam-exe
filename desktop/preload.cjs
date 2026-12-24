@@ -26,4 +26,5 @@ contextBridge.exposeInMainWorld('electron', Object.freeze({
   minimizeWindow: () => ipcRenderer.send('zamzam:minimize-window'),
   hideWindow: () => ipcRenderer.send('zamzam:hide-window'),
   quitApp: () => ipcRenderer.send('zamzam:quit-app'),
+  printHtml: (html) => ipcRenderer.invoke('zamzam:print-html', html),
 }));

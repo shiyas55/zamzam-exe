@@ -634,7 +634,7 @@ export const CreateOrderPage: React.FC = () => {
             ]
           : await Promise.all([
               orderService.getOrders({ date: targetDate }),
-              paymentService.getPayments({ date: targetDate }),
+              paymentService.getPayments({ date: targetDate, status: 'COMPLETED' }),
               reportService.getDailyClosing(targetDate).catch(() => null),
               customerService.getBalancesForDate(targetDate).catch(() => ({} as Record<string, string>)),
             ]);
@@ -674,6 +674,7 @@ export const CreateOrderPage: React.FC = () => {
         const cashMap = new Map<string, number>();
         const gpayMap = new Map<string, number>();
         payments.forEach((p) => {
+          if (p.status && p.status !== 'COMPLETED') return;
           const custId = typeof p.customer === 'string' ? p.customer : (p.customer as any)?.id;
           if (custId) {
             const amt = parseFloat(p.amount) || 0;
@@ -860,7 +861,7 @@ export const CreateOrderPage: React.FC = () => {
           routeService.getRoutes(),
           routeService.getDrivers(),
           orderService.getOrders({ date: orderDate }),
-          paymentService.getPayments({ date: orderDate }),
+          paymentService.getPayments({ date: orderDate, status: 'COMPLETED' }),
           reportService.getDailyClosing(orderDate).catch(() => null),
           customerService.getBalancesForDate(orderDate).catch(() => ({} as Record<string, string>)),
         ]);
@@ -3388,9 +3389,16 @@ export const CreateOrderPage: React.FC = () => {
         // Clear draft on successful order submission
         if (row.customerId) {
           draftOrderStorage.clearDraft(orderDate, row.customerId);
-          if (order?.id) {
-            setCustomers((prev) => prev.map((c) => (c.id === row.customerId ? { ...c, has_orders: true } : c)));
-          }
+          setCustomers((prev) =>
+            prev.map((c) => {
+              if (c.id !== row.customerId) return c;
+              return {
+                ...c,
+                has_orders: Boolean(c.has_orders || order?.id),
+                current_balance: paymentRes?.current_balance !== undefined ? paymentRes.current_balance : c.current_balance,
+              };
+            })
+          );
         }
 
         successCount++;
