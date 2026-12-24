@@ -17,9 +17,9 @@ interface InvoiceModalProps {
 export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onClose }) => {
   const invoiceRef = useRef<HTMLDivElement>(null);
   const [applyGst, setApplyGst] = useState(false);
-  const [printFormat, setPrintFormat] = useState<'A4' | 'THERMAL'>(() => {
+  const [printFormat, setPrintFormat] = useState<'A4' | 'A5' | 'THERMAL'>(() => {
     const saved = localStorage.getItem('zamzam_bill_print_format');
-    return saved === 'THERMAL' ? 'THERMAL' : 'A4';
+    return saved === 'THERMAL' || saved === 'A5' ? saved : 'A4';
   });
   const [billFontSize, setBillFontSize] = useState<'NORMAL' | 'LARGE' | 'XL'>(() => {
     const saved = localStorage.getItem('zamzam_bill_print_font_size');
@@ -33,13 +33,16 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
 
   const fp = useMemo(() => {
     if (billFontSize === 'XL') {
-      return { thermalBase: 17, thermalTitle: 21, thermalHighlight: 19, thermalFooter: 14, a4Base: 17 };
+      return { thermalBase: 17, thermalTitle: 21, thermalHighlight: 19, thermalFooter: 14, a4Base: 16, a5Base: 12.5 };
     }
     if (billFontSize === 'NORMAL') {
-      return { thermalBase: 13, thermalTitle: 17, thermalHighlight: 15, thermalFooter: 12, a4Base: 13 };
+      return { thermalBase: 13, thermalTitle: 17, thermalHighlight: 15, thermalFooter: 12, a4Base: 13, a5Base: 10.5 };
     }
-    return { thermalBase: 15, thermalTitle: 19, thermalHighlight: 17, thermalFooter: 13, a4Base: 15 };
+    return { thermalBase: 15, thermalTitle: 19, thermalHighlight: 17, thermalFooter: 13, a4Base: 14.5, a5Base: 11.5 };
   }, [billFontSize]);
+
+  const isA5 = printFormat === 'A5';
+  const isThermal = printFormat === 'THERMAL';
 
   const cust = customer || order.customer_details;
   const discountAmt = Math.max(0, Number(order.shop_expense || 0));
@@ -83,8 +86,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
     if (!invoiceRef.current || isSavingPdf) return;
     try {
       setIsSavingPdf(true);
-      await saveElementAsPdf(invoiceRef.current, `Invoice_${order.order_number}.pdf`, {
-        thermal: printFormat === 'THERMAL',
+      await saveElementAsPdf(invoiceRef.current, `Invoice_${order.order_number}_${printFormat}.pdf`, {
+        format: isThermal ? 'thermal' : isA5 ? 'a5' : 'a4',
       });
     } catch (err) {
       console.error('Failed to save invoice PDF:', err);
@@ -100,9 +103,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
       return;
     }
 
-    const isThermal = printFormat === 'THERMAL';
     const invoiceHtml = invoiceRef.current.innerHTML;
-    const basePx = isThermal ? fp.thermalBase : fp.a4Base;
+    const basePx = isThermal ? fp.thermalBase : isA5 ? fp.a5Base : fp.a4Base;
+    const pageSize = isThermal ? '80mm auto' : isA5 ? 'A5 portrait' : 'A4 portrait';
+    const bodyPadding = isThermal ? '1.5mm 2mm' : isA5 ? '2.5mm 3mm' : '3mm 4mm';
 
     const fullHtml = `
       <!DOCTYPE html>
@@ -111,8 +115,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
           <title>Invoice #${order.order_number}</title>
           <style>
             @page {
-              size: ${isThermal ? '80mm auto' : 'A4 portrait'};
-              margin: ${isThermal ? '2mm' : '8mm'};
+              size: ${pageSize};
+              margin: 0;
             }
             * {
               box-sizing: border-box;
@@ -124,15 +128,20 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
             }
             html, body {
               margin: 0;
-              padding: ${isThermal ? '1.5mm 2mm' : '6mm'};
+              padding: ${bodyPadding};
               background: #ffffff;
               color: ${isThermal ? '#000000' : '#0f172a'};
               font-family: ${isThermal ? "'Segoe UI', Arial, Helvetica, sans-serif" : "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"};
               font-size: ${basePx}px;
               font-weight: ${isThermal ? '600' : '400'};
               font-variant-numeric: tabular-nums;
-              line-height: 1.38;
-              width: ${isThermal ? '74mm' : '100%'};
+              line-height: 1.32;
+              width: ${isThermal ? '76mm' : '100%'};
+            }
+            .invoice-printable-wrapper {
+              padding: 0 !important;
+              margin: 0 !important;
+              width: 100% !important;
             }
             table {
               width: 100%;
@@ -406,7 +415,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
         className="card"
         style={{
           width: '100%',
-          maxWidth: printFormat === 'THERMAL' ? '460px' : '760px',
+          maxWidth: isThermal ? '460px' : isA5 ? '600px' : '820px',
           background: '#ffffff',
           borderRadius: '8px',
           border: '1px solid #cbd5e1',
@@ -450,7 +459,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-            {/* Format Toggle: A4 Standard vs 80mm Thermal */}
+            {/* Format Toggle: A4, A5, and 80mm Thermal */}
             <div
               style={{
                 display: 'inline-flex',
@@ -460,52 +469,36 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                 border: '1px solid #334155',
               }}
             >
-              <button
-                type="button"
-                onClick={() => {
-                  setPrintFormat('A4');
-                  localStorage.setItem('zamzam_bill_print_format', 'A4');
-                }}
-                style={{
-                  padding: '0.25rem 0.55rem',
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  background: printFormat === 'A4' ? '#b91c1c' : 'transparent',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: '3px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.25rem',
-                }}
-              >
-                <FileText size={12} />
-                <span>A4 Invoice</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPrintFormat('THERMAL');
-                  localStorage.setItem('zamzam_bill_print_format', 'THERMAL');
-                }}
-                style={{
-                  padding: '0.25rem 0.55rem',
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  background: printFormat === 'THERMAL' ? '#b91c1c' : 'transparent',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: '3px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.25rem',
-                }}
-              >
-                <Receipt size={12} />
-                <span>80mm POS Slip</span>
-              </button>
+              {([
+                { key: 'A4', label: 'A4', icon: 'file' },
+                { key: 'A5', label: 'A5 Fit', icon: 'file' },
+                { key: 'THERMAL', label: '80mm POS', icon: 'receipt' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => {
+                    setPrintFormat(opt.key);
+                    localStorage.setItem('zamzam_bill_print_format', opt.key);
+                  }}
+                  style={{
+                    padding: '0.25rem 0.52rem',
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    background: printFormat === opt.key ? '#b91c1c' : 'transparent',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: '3px',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.25rem',
+                  }}
+                >
+                  {opt.icon === 'receipt' ? <Receipt size={12} /> : <FileText size={12} />}
+                  <span>{opt.label}</span>
+                </button>
+              ))}
             </div>
 
             {/* Print Font Size Selector */}
@@ -752,14 +745,15 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
         {/* ==================================================================== */}
         <div
           ref={invoiceRef}
-          className={`invoice-printable-wrapper ${printFormat === 'THERMAL' ? 'thermal-mode' : ''}`}
+          className={`invoice-printable-wrapper ${isThermal ? 'thermal-mode' : isA5 ? 'a5-mode' : 'a4-mode'}`}
           style={{
-            padding: printFormat === 'THERMAL' ? '1rem' : '1.75rem',
+            padding: isThermal ? '0.85rem' : isA5 ? '0.65rem 0.75rem' : '0.85rem 1rem',
             backgroundColor: '#ffffff',
-            color: printFormat === 'THERMAL' ? '#000000' : '#0f172a',
-            fontFamily: printFormat === 'THERMAL' ? "'Segoe UI', Arial, Helvetica, sans-serif" : 'system-ui, -apple-system, sans-serif',
-            fontSize: `${printFormat === 'THERMAL' ? fp.thermalBase : fp.a4Base}px`,
+            color: isThermal ? '#000000' : '#0f172a',
+            fontFamily: isThermal ? "'Segoe UI', Arial, Helvetica, sans-serif" : 'system-ui, -apple-system, sans-serif',
+            fontSize: `${isThermal ? fp.thermalBase : isA5 ? fp.a5Base : fp.a4Base}px`,
             fontVariantNumeric: 'tabular-nums',
+            lineHeight: 1.32,
           }}
         >
           {printFormat === 'THERMAL' ? (
@@ -907,19 +901,25 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
             </div>
           ) : (
             /* ─────────────────────────────────────────────────────────────
-               FORMAT 2: STANDARD A4/A5 PROFESSIONAL TAX INVOICE
+               FORMAT 2: EDGE-TO-EDGE FIT A4 / A5 TAX INVOICE
             ───────────────────────────────────────────────────────────── */
             <div>
               {/* Header with Store Identity, Logo & GSTIN */}
-              <div style={{ borderBottom: '2px solid #b91c1c', paddingBottom: '1rem', marginBottom: '1.25rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+              <div
+                style={{
+                  borderBottom: '2px solid #b91c1c',
+                  paddingBottom: isA5 ? '0.5rem' : '0.7rem',
+                  marginBottom: isA5 ? '0.6rem' : '0.85rem',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: isA5 ? '0.5rem' : '0.85rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: isA5 ? '0.55rem' : '0.75rem', flex: '1 1 auto', minWidth: 0 }}>
                     <img
                       src="/app-icon.png"
                       alt="Store Logo"
                       style={{
-                        width: '54px',
-                        height: '54px',
+                        width: isA5 ? '42px' : '48px',
+                        height: isA5 ? '42px' : '48px',
                         objectFit: 'cover',
                         borderRadius: '6px',
                         border: '1px solid #cbd5e1',
@@ -929,36 +929,36 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                         (e.currentTarget as HTMLElement).style.display = 'none';
                       }}
                     />
-                    <div>
-                      <h2 style={{ margin: 0, fontSize: '1.45rem', fontWeight: 900, color: '#b91c1c', textTransform: 'uppercase' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <h2 style={{ margin: 0, fontSize: isA5 ? '1.18rem' : '1.35rem', fontWeight: 900, color: '#b91c1c', textTransform: 'uppercase', lineHeight: 1.15 }}>
                         {storeName}
                       </h2>
-                      <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginTop: '2px' }}>
+                      <div style={{ fontSize: isA5 ? '0.76rem' : '0.8rem', fontWeight: 600, color: '#334155', marginTop: '2px' }}>
                         {storeAddress}
                       </div>
-                      <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: '2px' }}>
-                        Phone: <strong>{storePhone}</strong> {storeEmail ? ` | Email: ${storeEmail}` : ''}
+                      <div style={{ fontSize: isA5 ? '0.72rem' : '0.76rem', color: '#475569', marginTop: '2px' }}>
+                        Ph: <strong>{storePhone}</strong>{storeEmail ? ` | ${storeEmail}` : ''}
                       </div>
                       {storeGst && (
-                        <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a', marginTop: '3px' }}>
+                        <div style={{ fontSize: isA5 ? '0.75rem' : '0.8rem', fontWeight: 800, color: '#0f172a', marginTop: '2px' }}>
                           GSTIN: <span style={{ color: '#b91c1c', fontFamily: 'monospace' }}>{storeGst}</span>
                         </div>
                       )}
                     </div>
                   </div>
 
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '1.35rem', fontWeight: 900, color: '#0f172a' }}>
+                  <div style={{ textAlign: 'right', flexShrink: 0, whiteSpace: 'nowrap' }}>
+                    <div style={{ fontSize: isA5 ? '1.15rem' : '1.3rem', fontWeight: 900, color: '#0f172a', lineHeight: 1.15 }}>
                       TAX INVOICE
                     </div>
-                    <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#b91c1c', marginTop: '2px' }}>
+                    <div style={{ fontSize: isA5 ? '0.78rem' : '0.82rem', fontWeight: 700, color: '#b91c1c', marginTop: '2px' }}>
                       Invoice No: <span style={{ fontFamily: 'monospace' }}>#{order.order_number}</span>
                     </div>
-                    <div style={{ fontSize: '0.8rem', color: '#475569', marginTop: '2px' }}>
+                    <div style={{ fontSize: isA5 ? '0.74rem' : '0.78rem', color: '#475569', marginTop: '2px' }}>
                       Date: <strong>{order.order_date}</strong>
                     </div>
                     {order.route_details?.name && (
-                      <div style={{ fontSize: '0.8rem', color: '#475569' }}>
+                      <div style={{ fontSize: isA5 ? '0.74rem' : '0.78rem', color: '#475569' }}>
                         Route: <strong>{order.route_details.name}</strong>
                       </div>
                     )}
@@ -970,74 +970,74 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-                  gap: '1rem',
-                  padding: '0.85rem 1rem',
+                  gridTemplateColumns: '1fr auto',
+                  gap: isA5 ? '0.5rem' : '0.85rem',
+                  padding: isA5 ? '0.45rem 0.65rem' : '0.6rem 0.85rem',
                   backgroundColor: '#f8fafc',
                   border: '1px solid #cbd5e1',
-                  borderRadius: '6px',
-                  marginBottom: '1.25rem',
-                  fontSize: '0.82rem',
+                  borderRadius: '5px',
+                  marginBottom: isA5 ? '0.55rem' : '0.85rem',
+                  fontSize: isA5 ? '0.78rem' : '0.82rem',
                 }}
               >
-                <div>
-                  <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', display: 'block', marginBottom: '3px' }}>
+                <div style={{ minWidth: 0 }}>
+                  <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', display: 'block', marginBottom: '2px' }}>
                     BILLED TO (CUSTOMER):
                   </span>
-                  <div style={{ fontSize: '1rem', fontWeight: 800, color: '#0f172a' }}>
+                  <div style={{ fontSize: isA5 ? '0.95rem' : '1rem', fontWeight: 800, color: '#0f172a' }}>
                     {cust?.name || 'Customer'}
                   </div>
-                  {cust?.owner_name && <div>Contact Person: <strong>{cust.owner_name}</strong></div>}
+                  {cust?.owner_name && <div>Contact: <strong>{cust.owner_name}</strong></div>}
                   {cust?.phone && <div>Phone: <strong>{cust.phone}</strong></div>}
                   {cust?.address && <div>Address: {cust.address}</div>}
                 </div>
 
-                <div style={{ textAlign: 'right' }}>
-                  <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', display: 'block', marginBottom: '3px' }}>
-                    DISPATCH & PAYMENT STATUS:
+                <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                  <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', display: 'block', marginBottom: '2px' }}>
+                    DISPATCH &amp; PAYMENT STATUS:
                   </span>
-                  <div>Order Reference: <strong style={{ fontFamily: 'monospace' }}>#{order.order_number}</strong></div>
-                  <div>Delivery Status: <strong style={{ color: '#b91c1c' }}>{order.status}</strong></div>
-                  {order.driver_name && <div>Delivery Driver: <strong>{order.driver_name}</strong></div>}
-                  <div>Created On: {new Date(order.created_at).toLocaleDateString()}</div>
+                  <div>Order Ref: <strong style={{ fontFamily: 'monospace' }}>#{order.order_number}</strong></div>
+                  <div>Status: <strong style={{ color: '#b91c1c' }}>{order.status}</strong></div>
+                  {order.driver_name && <div>Driver: <strong>{order.driver_name}</strong></div>}
+                  <div>Created: {new Date(order.created_at).toLocaleDateString()}</div>
                 </div>
               </div>
 
               {/* Products Table */}
-              <div style={{ overflowX: 'auto', marginBottom: '1.25rem' }}>
-                <table className="data-table" style={{ width: '100%', fontSize: '0.82rem', borderCollapse: 'collapse' }}>
+              <div style={{ overflowX: 'auto', marginBottom: isA5 ? '0.55rem' : '0.85rem' }}>
+                <table className="data-table" style={{ width: '100%', fontSize: isA5 ? '0.78rem' : '0.82rem', borderCollapse: 'collapse' }}>
                   <thead>
                     <tr style={{ background: '#f8fafc', borderBottom: '2px solid #cbd5e1' }}>
-                      <th style={{ padding: '0.5rem 0.6rem', textAlign: 'center', width: '36px' }}>#</th>
-                      <th style={{ padding: '0.5rem 0.6rem', textAlign: 'left' }}>Item Description</th>
-                      <th style={{ padding: '0.5rem 0.6rem', textAlign: 'right', width: '80px' }}>Quantity</th>
-                      <th style={{ padding: '0.5rem 0.6rem', textAlign: 'right', width: '100px' }}>Unit Rate (₹)</th>
-                      <th style={{ padding: '0.5rem 0.6rem', textAlign: 'right', width: '110px' }}>Total (₹)</th>
+                      <th style={{ padding: isA5 ? '0.32rem 0.4rem' : '0.42rem 0.55rem', textAlign: 'center', width: '30px' }}>#</th>
+                      <th style={{ padding: isA5 ? '0.32rem 0.4rem' : '0.42rem 0.55rem', textAlign: 'left' }}>Item Description</th>
+                      <th style={{ padding: isA5 ? '0.32rem 0.4rem' : '0.42rem 0.55rem', textAlign: 'right', width: isA5 ? '58px' : '72px', whiteSpace: 'nowrap' }}>Qty</th>
+                      <th style={{ padding: isA5 ? '0.32rem 0.4rem' : '0.42rem 0.55rem', textAlign: 'right', width: isA5 ? '76px' : '92px', whiteSpace: 'nowrap' }}>Rate (₹)</th>
+                      <th style={{ padding: isA5 ? '0.32rem 0.4rem' : '0.42rem 0.55rem', textAlign: 'right', width: isA5 ? '86px' : '102px', whiteSpace: 'nowrap' }}>Total (₹)</th>
                     </tr>
                   </thead>
                   <tbody>
                     {order.items.map((item, idx) => (
                       <tr key={item.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
-                        <td style={{ padding: '0.55rem 0.6rem', textAlign: 'center', color: '#64748b', fontFamily: 'monospace' }}>
+                        <td style={{ padding: isA5 ? '0.32rem 0.4rem' : '0.42rem 0.55rem', textAlign: 'center', color: '#64748b', fontFamily: 'monospace' }}>
                           {idx + 1}
                         </td>
-                        <td style={{ padding: '0.55rem 0.6rem' }}>
+                        <td style={{ padding: isA5 ? '0.32rem 0.4rem' : '0.42rem 0.55rem' }}>
                           <div style={{ fontWeight: 700, color: '#0f172a' }}>
                             {item.product_details?.name || 'Product'}
                           </div>
                           {item.product_details?.packet_size && (
-                            <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                            <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
                               Pack: {item.product_details.packet_size}
                             </div>
                           )}
                         </td>
-                        <td style={{ padding: '0.55rem 0.6rem', textAlign: 'right', fontWeight: 600 }}>
+                        <td style={{ padding: isA5 ? '0.32rem 0.4rem' : '0.42rem 0.55rem', textAlign: 'right', fontWeight: 600, whiteSpace: 'nowrap' }}>
                           {item.quantity}
                         </td>
-                        <td style={{ padding: '0.55rem 0.6rem', textAlign: 'right', fontFamily: 'monospace' }}>
+                        <td style={{ padding: isA5 ? '0.32rem 0.4rem' : '0.42rem 0.55rem', textAlign: 'right', fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
                           ₹{Number(item.unit_price).toFixed(2)}
                         </td>
-                        <td style={{ padding: '0.55rem 0.6rem', textAlign: 'right', fontFamily: 'monospace', fontWeight: 800 }}>
+                        <td style={{ padding: isA5 ? '0.32rem 0.4rem' : '0.42rem 0.55rem', textAlign: 'right', fontFamily: 'monospace', fontWeight: 800, whiteSpace: 'nowrap' }}>
                           ₹{Number(item.subtotal).toFixed(2)}
                         </td>
                       </tr>
@@ -1050,34 +1050,34 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-                  gap: '1.25rem',
+                  gridTemplateColumns: '1fr 1fr',
+                  gap: isA5 ? '0.55rem' : '0.9rem',
                   alignItems: 'start',
-                  paddingTop: '0.5rem',
+                  paddingTop: isA5 ? '0.4rem' : '0.55rem',
                   borderTop: '1px solid #e2e8f0',
                 }}
               >
                 {/* Payment & Terms Note */}
-                <div style={{ fontSize: '0.78rem', color: '#475569' }}>
+                <div style={{ fontSize: isA5 ? '0.74rem' : '0.78rem', color: '#475569' }}>
                   <div
                     style={{
-                      padding: '0.75rem',
+                      padding: isA5 ? '0.45rem 0.55rem' : '0.6rem 0.75rem',
                       background: '#f8fafc',
-                      borderRadius: '6px',
+                      borderRadius: '5px',
                       border: '1px solid #cbd5e1',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      gap: '0.75rem',
+                      gap: isA5 ? '0.45rem' : '0.65rem',
                     }}
                   >
-                    <div>
-                      <div style={{ fontWeight: 800, textTransform: 'uppercase', color: '#0f172a', marginBottom: '3px', fontSize: '0.74rem' }}>
-                        Payment Methods & Terms:
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 800, textTransform: 'uppercase', color: '#0f172a', marginBottom: '2px', fontSize: '0.72rem' }}>
+                        Payment Methods &amp; Terms:
                       </div>
-                      <div>Cash on Delivery or UPI to authorized distribution driver.</div>
+                      <div>Cash on Delivery or UPI to driver.</div>
                       {storeUpi && (
-                        <div style={{ marginTop: '4px', fontWeight: 700, color: '#0f172a' }}>
+                        <div style={{ marginTop: '3px', fontWeight: 700, color: '#0f172a', wordBreak: 'break-word' }}>
                           UPI / VPA: <span style={{ fontFamily: 'monospace', color: '#b91c1c' }}>{storeUpi}</span>
                         </div>
                       )}
@@ -1087,14 +1087,14 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                         <img
                           src={qrCodeDataUrl}
                           alt="Scan & Pay QR"
-                          style={{ width: '112px', height: '112px', display: 'block', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#ffffff', padding: '4px' }}
+                          style={{ width: isA5 ? '92px' : '112px', height: isA5 ? '92px' : '112px', display: 'block', border: '1px solid #cbd5e1', borderRadius: '5px', background: '#ffffff', padding: '3px' }}
                         />
-                        <div style={{ fontSize: '0.7rem', fontWeight: 800, color: '#0f172a', marginTop: '3px' }}>Scan &amp; Pay</div>
+                        <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#0f172a', marginTop: '2px' }}>Scan &amp; Pay</div>
                       </div>
                     )}
                   </div>
-                  <div style={{ fontSize: '0.74rem', color: '#64748b', marginTop: '0.5rem', fontStyle: 'italic' }}>
-                    * Outstanding balance is verified and synchronized with the live wholesale distribution credit ledger.
+                  <div style={{ fontSize: isA5 ? '0.68rem' : '0.72rem', color: '#64748b', marginTop: '0.35rem', fontStyle: 'italic' }}>
+                    * Verified against live wholesale distribution credit ledger.
                   </div>
                 </div>
 
@@ -1103,24 +1103,24 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                   style={{
                     backgroundColor: '#ffffff',
                     border: '1px solid #cbd5e1',
-                    borderRadius: '6px',
-                    padding: '0.85rem 1rem',
-                    fontSize: '0.84rem',
+                    borderRadius: '5px',
+                    padding: isA5 ? '0.5rem 0.65rem' : '0.65rem 0.85rem',
+                    fontSize: isA5 ? '0.78rem' : '0.83rem',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '0.35rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '0.25rem', gap: '8px' }}>
                     <span style={{ color: '#475569' }}>Invoice Subtotal:</span>
-                    <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>₹{rawItemsTotal.toFixed(2)}</span>
+                    <span style={{ fontFamily: 'monospace', fontWeight: 700, whiteSpace: 'nowrap' }}>₹{rawItemsTotal.toFixed(2)}</span>
                   </div>
                   {summary.discount > 0 && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '0.35rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '0.25rem', gap: '8px' }}>
                       <span style={{ color: '#475569' }}>Discount / Expense:</span>
-                      <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#b91c1c' }}>-₹{summary.discount.toFixed(2)}</span>
+                      <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#b91c1c', whiteSpace: 'nowrap' }}>-₹{summary.discount.toFixed(2)}</span>
                     </div>
                   )}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '0.35rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: '0.25rem', gap: '8px' }}>
                     <span style={{ color: '#475569' }}>Tax / GST (5%):</span>
-                    <span style={{ fontFamily: 'monospace', color: applyGst ? '#0f172a' : '#94a3b8' }}>
+                    <span style={{ fontFamily: 'monospace', color: applyGst ? '#0f172a' : '#94a3b8', whiteSpace: 'nowrap' }}>
                       {applyGst ? `₹${gstAmount.toFixed(2)}` : '₹0.00 (Exempt)'}
                     </span>
                   </div>
@@ -1128,67 +1128,70 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
                   <div
                     style={{
                       borderTop: '1px solid #cbd5e1',
-                      paddingTop: '0.45rem',
+                      paddingTop: '0.35rem',
                       display: 'flex',
                       justifyContent: 'space-between',
                       fontWeight: 800,
-                      fontSize: '0.96rem',
+                      fontSize: isA5 ? '0.88rem' : '0.94rem',
                       color: '#b91c1c',
+                      gap: '8px',
                     }}
                   >
-                    <span>Current Bill Total:</span>
-                    <span style={{ fontFamily: 'monospace' }}>₹{summary.billTotal.toFixed(2)}</span>
+                    <span style={{ whiteSpace: 'nowrap' }}>Current Bill Total:</span>
+                    <span style={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>₹{summary.billTotal.toFixed(2)}</span>
                   </div>
 
-                  <div style={{ borderTop: '1px dashed #cbd5e1', marginTop: '0.45rem', paddingTop: '0.4rem', display: 'flex', flexDirection: 'column', gap: '0.28rem' }}>
+                  <div style={{ borderTop: '1px dashed #cbd5e1', marginTop: '0.35rem', paddingTop: '0.3rem', display: 'flex', flexDirection: 'column', gap: '0.22rem' }}>
                     {summary.prevDue !== 0 && (
                       <>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: '#475569' }}>
-                          <span>{summary.prevDue < 0 ? 'Previous Advance Credit:' : 'Previous Outstanding Due:'}</span>
-                          <span style={{ fontFamily: 'monospace', color: summary.prevDue < 0 ? '#15803d' : '#b91c1c', fontWeight: 700 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: isA5 ? '0.75rem' : '0.8rem', color: '#475569', gap: '8px' }}>
+                          <span style={{ whiteSpace: 'nowrap' }}>{summary.prevDue < 0 ? 'Previous Advance:' : 'Previous Due:'}</span>
+                          <span style={{ fontFamily: 'monospace', color: summary.prevDue < 0 ? '#15803d' : '#b91c1c', fontWeight: 700, whiteSpace: 'nowrap' }}>
                             {summary.prevDue < 0 ? `-₹${Math.abs(summary.prevDue).toFixed(2)}` : `₹${summary.prevDue.toFixed(2)}`}
                           </span>
                         </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: '#0f172a', fontWeight: 700 }}>
-                          <span>{summary.prevDue < 0 ? 'Net After Advance:' : 'Bill + Previous Due:'}</span>
-                          <span style={{ fontFamily: 'monospace' }}>₹{summary.billPlusPreDue.toFixed(2)}</span>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: isA5 ? '0.76rem' : '0.81rem', color: '#0f172a', fontWeight: 700, gap: '8px' }}>
+                          <span style={{ whiteSpace: 'nowrap' }}>{summary.prevDue < 0 ? 'Net After Advance:' : 'Bill + Pre Due:'}</span>
+                          <span style={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>₹{summary.billPlusPreDue.toFixed(2)}</span>
                         </div>
                       </>
                     )}
                     {summary.cashPaid > 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: '#0f172a' }}>
-                        <span>Cash Paid:</span>
-                        <span style={{ fontFamily: 'monospace', color: '#b91c1c', fontWeight: 700 }}>-₹{summary.cashPaid.toFixed(2)}</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: isA5 ? '0.75rem' : '0.8rem', color: '#0f172a', gap: '8px' }}>
+                        <span style={{ whiteSpace: 'nowrap' }}>Cash Paid:</span>
+                        <span style={{ fontFamily: 'monospace', color: '#b91c1c', fontWeight: 700, whiteSpace: 'nowrap' }}>-₹{summary.cashPaid.toFixed(2)}</span>
                       </div>
                     )}
                     {summary.gpayPaid > 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: '#0f172a' }}>
-                        <span>GPay / UPI Paid:</span>
-                        <span style={{ fontFamily: 'monospace', color: '#b91c1c', fontWeight: 700 }}>-₹{summary.gpayPaid.toFixed(2)}</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: isA5 ? '0.75rem' : '0.8rem', color: '#0f172a', gap: '8px' }}>
+                        <span style={{ whiteSpace: 'nowrap' }}>GPay / UPI Paid:</span>
+                        <span style={{ fontFamily: 'monospace', color: '#b91c1c', fontWeight: 700, whiteSpace: 'nowrap' }}>-₹{summary.gpayPaid.toFixed(2)}</span>
                       </div>
                     )}
                     {summary.totalPaid > 0 && summary.cashPaid === 0 && summary.gpayPaid === 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: '#0f172a' }}>
-                        <span>Paid Amount:</span>
-                        <span style={{ fontFamily: 'monospace', color: '#b91c1c', fontWeight: 700 }}>-₹{summary.totalPaid.toFixed(2)}</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: isA5 ? '0.75rem' : '0.8rem', color: '#0f172a', gap: '8px' }}>
+                        <span style={{ whiteSpace: 'nowrap' }}>Paid Amount:</span>
+                        <span style={{ fontFamily: 'monospace', color: '#b91c1c', fontWeight: 700, whiteSpace: 'nowrap' }}>-₹{summary.totalPaid.toFixed(2)}</span>
                       </div>
                     )}
                     <div
                       style={{
                         display: 'flex',
                         justifyContent: 'space-between',
+                        alignItems: 'center',
                         fontWeight: 900,
-                        fontSize: '1rem',
+                        fontSize: isA5 ? '0.9rem' : '0.96rem',
                         color: '#0f172a',
                         background: '#fef2f2',
-                        padding: '0.35rem 0.5rem',
+                        padding: isA5 ? '0.28rem 0.45rem' : '0.32rem 0.5rem',
                         borderRadius: '4px',
-                        marginTop: '3px',
+                        marginTop: '2px',
                         border: '1px solid #fecaca',
+                        gap: '8px',
                       }}
                     >
-                      <span>Net Account Due:</span>
-                      <span style={{ fontFamily: 'monospace', color: '#b91c1c' }}>
+                      <span style={{ whiteSpace: 'nowrap' }}>Net Account Due:</span>
+                      <span style={{ fontFamily: 'monospace', color: '#b91c1c', whiteSpace: 'nowrap' }}>
                         ₹{totalAccountDue.toFixed(2)}
                       </span>
                     </div>
@@ -1200,12 +1203,12 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
               {storeFooterNotes && (
                 <div
                   style={{
-                    marginTop: '1rem',
-                    padding: '0.6rem 0.85rem',
+                    marginTop: isA5 ? '0.55rem' : '0.75rem',
+                    padding: isA5 ? '0.35rem 0.6rem' : '0.45rem 0.75rem',
                     background: '#f8fafc',
                     border: '1px solid #e2e8f0',
                     borderRadius: '4px',
-                    fontSize: '0.74rem',
+                    fontSize: isA5 ? '0.68rem' : '0.73rem',
                     color: '#475569',
                     fontStyle: 'italic',
                   }}
@@ -1217,25 +1220,26 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ order, customer, onC
               {/* Authorized Signatures */}
               <div
                 style={{
-                  marginTop: '1.75rem',
-                  paddingTop: '1.25rem',
+                  marginTop: isA5 ? '0.65rem' : '0.95rem',
+                  paddingTop: isA5 ? '0.5rem' : '0.75rem',
                   borderTop: '1px solid #cbd5e1',
                   display: 'grid',
                   gridTemplateColumns: '1fr 1fr',
+                  gap: '1rem',
                   textAlign: 'center',
-                  fontSize: '0.76rem',
+                  fontSize: isA5 ? '0.7rem' : '0.74rem',
                   color: '#475569',
                 }}
               >
                 <div>
-                  <div style={{ height: '40px' }} />
-                  <div style={{ borderTop: '1px dashed #94a3b8', paddingTop: '4px', fontWeight: 600 }}>
-                    Customer Signature & Seal
+                  <div style={{ height: isA5 ? '20px' : '28px' }} />
+                  <div style={{ borderTop: '1px dashed #94a3b8', paddingTop: '3px', fontWeight: 600 }}>
+                    Customer Signature &amp; Seal
                   </div>
                 </div>
                 <div>
-                  <div style={{ height: '40px' }} />
-                  <div style={{ borderTop: '1px dashed #94a3b8', paddingTop: '4px', fontWeight: 700, color: '#b91c1c' }}>
+                  <div style={{ height: isA5 ? '20px' : '28px' }} />
+                  <div style={{ borderTop: '1px dashed #94a3b8', paddingTop: '3px', fontWeight: 700, color: '#b91c1c' }}>
                     For {storeName} (Authorized Signatory)
                   </div>
                 </div>

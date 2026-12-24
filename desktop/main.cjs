@@ -238,10 +238,18 @@ if (single) app.whenReady().then(async () => {
       printWin.webContents.setZoomFactor(1);
       await new Promise(resolve => setTimeout(resolve, 120));
       return await new Promise((resolve) => {
-        printWin.webContents.print({ silent: false, printBackground: true }, (success, failureReason) => {
-          cleanup();
-          resolve({ success: Boolean(success), failureReason: failureReason || '' });
-        });
+        printWin.webContents.print(
+          {
+            silent: false,
+            printBackground: true,
+            preferCSSPageSize: true,
+            margins: { marginType: 'none' },
+          },
+          (success, failureReason) => {
+            cleanup();
+            resolve({ success: Boolean(success), failureReason: failureReason || '' });
+          }
+        );
       });
     } catch (err) {
       cleanup();
