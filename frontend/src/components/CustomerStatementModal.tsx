@@ -49,11 +49,13 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
   const qrUrl = (settings?.invoice_qr_url !== undefined ? settings.invoice_qr_url : invoiceQrUrl || '').trim();
   const qrCodeDataUrl = useQrCodeDataUrl(qrUrl, 200);
   const [isSavingPdf, setIsSavingPdf] = useState(false);
-  const [printFormat, setPrintFormat] = useState<'A4' | 'A5'>(() => {
+  const [printFormat, setPrintFormat] = useState<'A4' | 'A5_LANDSCAPE' | 'A5'>(() => {
     const saved = localStorage.getItem('zamzam_statement_print_format');
-    return saved === 'A5' ? 'A5' : 'A4';
+    return saved === 'A5' || saved === 'A5_LANDSCAPE' ? saved : 'A4';
   });
-  const isA5 = printFormat === 'A5';
+  const isA5Wide = printFormat === 'A5_LANDSCAPE';
+  const isA5Tall = printFormat === 'A5';
+  const isA5 = isA5Wide || isA5Tall;
   const [summary, setSummary] = useState<CustomerDetailSummary | null>(initialSummary || null);
   const [orders, setOrders] = useState<Order[]>(initialOrders || []);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -261,10 +263,11 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
     try {
       setIsSavingPdf(true);
       const safeName = (customer.name || 'Customer').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const pdfFmt = isA5Wide ? 'a5-landscape' : isA5Tall ? 'a5' : 'a4';
       await saveElementAsPdf(
         statementRef.current,
         `Statement_${safeName}_${periodEndDate || todayIso}_${printFormat}.pdf`,
-        { format: isA5 ? 'a5' : 'a4' }
+        { format: pdfFmt }
       );
     } catch (err) {
       console.error('Failed to save statement PDF:', err);
@@ -281,7 +284,10 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
     }
 
     const statementHtml = statementRef.current.innerHTML;
-    const basePx = isA5 ? 10.5 : 13;
+    const basePx = isA5Wide ? 11 : isA5Tall ? 10.5 : 14;
+    const pageSize = isA5Wide ? 'A5 landscape' : isA5Tall ? 'A5 portrait' : 'A4 portrait';
+    const bodyPadding = isA5Wide ? '3.5mm 5mm' : isA5Tall ? '3.5mm 5mm' : '4mm 5.5mm';
+    const sheetMinHeight = isA5Wide ? '132mm' : isA5Tall ? '192mm' : '276mm';
     const fullHtml = `
       <!DOCTYPE html>
       <html>
@@ -289,7 +295,7 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
           <title>Statement - ${customer.name}</title>
           <style>
             @page {
-              size: ${isA5 ? 'A5 portrait' : 'A4 portrait'};
+              size: ${pageSize};
               margin: 0;
             }
             * {
@@ -302,7 +308,7 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
             }
             html, body {
               margin: 0;
-              padding: ${isA5 ? '2.5mm 3mm' : '3mm 4mm'};
+              padding: ${bodyPadding};
               background: #ffffff;
               color: #0f172a;
               font-family: system-ui, -apple-system, sans-serif;
@@ -314,6 +320,10 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
               padding: 0 !important;
               margin: 0 !important;
               width: 100% !important;
+            }
+            .statement-sheet-frame {
+              min-height: ${sheetMinHeight} !important;
+              padding: ${isA5 ? '2.5mm 3.5mm' : '3.5mm 4.5mm'} !important;
             }
             table {
               width: 100%;
@@ -536,7 +546,7 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
         className="card"
         style={{
           width: '100%',
-          maxWidth: isA5 ? '600px' : '820px',
+          maxWidth: isA5Tall ? '600px' : '840px',
           background: '#ffffff',
           borderRadius: '8px',
           border: '1px solid #cbd5e1',
@@ -685,26 +695,30 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
               }}
               title="Statement Paper Size"
             >
-              {(['A4', 'A5'] as const).map((fmt) => (
+              {([
+                { key: 'A4', label: 'A4 Full' },
+                { key: 'A5_LANDSCAPE', label: 'A5 Wide' },
+                { key: 'A5', label: 'A5 Tall' },
+              ] as const).map((fmt) => (
                 <button
-                  key={fmt}
+                  key={fmt.key}
                   type="button"
                   onClick={() => {
-                    setPrintFormat(fmt);
-                    localStorage.setItem('zamzam_statement_print_format', fmt);
+                    setPrintFormat(fmt.key);
+                    localStorage.setItem('zamzam_statement_print_format', fmt.key);
                   }}
                   style={{
-                    padding: '0.25rem 0.5rem',
+                    padding: '0.25rem 0.48rem',
                     fontSize: '0.72rem',
                     fontWeight: 700,
-                    background: printFormat === fmt ? '#b91c1c' : 'transparent',
+                    background: printFormat === fmt.key ? '#b91c1c' : 'transparent',
                     color: '#ffffff',
                     border: 'none',
                     borderRadius: '3px',
                     cursor: 'pointer',
                   }}
                 >
-                  {fmt === 'A4' ? 'A4' : 'A5 Fit'}
+                  {fmt.label}
                 </button>
               ))}
             </div>
@@ -917,13 +931,25 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
         ) : (
           <div
             ref={statementRef}
-            className={`statement-printable-wrapper ${isA5 ? 'a5-mode' : 'a4-mode'}`}
+            className={`statement-printable-wrapper ${isA5Wide ? 'a5-wide-mode' : isA5Tall ? 'a5-tall-mode' : 'a4-mode'}`}
             style={{
-              padding: isA5 ? '0.65rem 0.75rem' : '0.9rem 1.05rem',
+              padding: isA5 ? '0.5rem 0.6rem' : '0.7rem 0.85rem',
               backgroundColor: '#ffffff',
               color: '#0f172a',
               fontFamily: 'system-ui, -apple-system, sans-serif',
-              fontSize: isA5 ? '10.5px' : '13px',
+              fontSize: isA5Wide ? '11.5px' : isA5Tall ? '10.5px' : '14px',
+            }}
+          >
+          <div
+            className="statement-sheet-frame"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              minHeight: isA5Wide ? '470px' : isA5Tall ? '670px' : '900px',
+              border: '1.5px solid #94a3b8',
+              borderRadius: '4px',
+              padding: isA5 ? '0.55rem 0.7rem' : '0.85rem 1rem',
+              background: '#ffffff',
             }}
           >
           {/* Header Banner: Store Branding, Logo, GSTIN */}
@@ -1064,12 +1090,22 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
             </div>
           </div>
 
-          {/* Statement Transaction History Table */}
-          <div style={{ overflowX: 'auto', marginBottom: '1.5rem' }}>
-            <div style={{ fontWeight: 800, fontSize: '0.88rem', color: '#0f172a', marginBottom: '0.4rem', textTransform: 'uppercase' }}>
+          {/* Statement Transaction History Table (stretches to fill page height) */}
+          <div
+            style={{
+              flex: '1 1 auto',
+              display: 'flex',
+              flexDirection: 'column',
+              border: '1px solid #cbd5e1',
+              borderRadius: '4px',
+              overflow: 'hidden',
+              marginBottom: isA5 ? '0.5rem' : '0.85rem',
+            }}
+          >
+            <div style={{ fontWeight: 800, fontSize: isA5 ? '0.78rem' : '0.86rem', color: '#0f172a', padding: isA5 ? '0.35rem 0.5rem' : '0.45rem 0.6rem', background: '#f8fafc', borderBottom: '1px solid #cbd5e1', textTransform: 'uppercase' }}>
               {periodLabel} — Transaction Ledger:
             </div>
-            <table className="data-table" style={{ width: '100%', fontSize: '0.8rem', borderCollapse: 'collapse' }}>
+            <table className="data-table" style={{ width: '100%', fontSize: isA5 ? '0.76rem' : '0.82rem', borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ background: '#f8fafc', borderBottom: '2px solid #cbd5e1' }}>
                   <th style={{ padding: '0.5rem 0.6rem', textAlign: 'left', width: '90px' }}>Date</th>
@@ -1152,35 +1188,38 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
               </tbody>
               <tfoot>
                 <tr style={{ background: '#f8fafc', borderTop: '2px solid #cbd5e1', fontWeight: 800 }}>
-                  <td colSpan={4} style={{ padding: '0.6rem', textAlign: 'right' }}>
+                  <td colSpan={4} style={{ padding: '0.55rem 0.6rem', textAlign: 'right' }}>
                     NET CLOSING OUTSTANDING DUE:
                   </td>
-                  <td colSpan={2} style={{ padding: '0.6rem', textAlign: 'right', color: '#b91c1c', fontSize: '1.05rem', fontFamily: 'monospace' }}>
+                  <td colSpan={2} style={{ padding: '0.55rem 0.6rem', textAlign: 'right', color: '#b91c1c', fontSize: '1.05rem', fontFamily: 'monospace' }}>
                     ₹{closingDue.toFixed(2)}
                   </td>
                 </tr>
               </tfoot>
             </table>
+            <div style={{ flex: 1, minHeight: isA5 ? '8px' : '16px', background: '#ffffff' }} />
           </div>
 
           {/* Statement Disclaimer, QR Code & Signatures */}
           <div
             style={{
-              paddingTop: '1.25rem',
+              marginTop: 'auto',
+              flexShrink: 0,
+              paddingTop: isA5 ? '0.55rem' : '0.85rem',
               borderTop: '1px solid #cbd5e1',
               display: 'grid',
               gridTemplateColumns: qrCodeDataUrl ? '1fr auto 1fr' : '1fr 1fr',
               alignItems: 'end',
               gap: '1rem',
               textAlign: 'center',
-              fontSize: '0.76rem',
+              fontSize: isA5 ? '0.7rem' : '0.76rem',
               color: '#475569',
             }}
           >
             <div>
-              <div style={{ height: '44px' }} />
+              <div style={{ height: isA5 ? '20px' : '32px' }} />
               <div style={{ borderTop: '1px dashed #94a3b8', paddingTop: '4px', fontWeight: 600 }}>
-                Customer Confirmation & Seal
+                Customer Confirmation &amp; Seal
               </div>
             </div>
             {qrCodeDataUrl && (
@@ -1188,17 +1227,18 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
                 <img
                   src={qrCodeDataUrl}
                   alt="Scan & Pay QR"
-                  style={{ width: isA5 ? '92px' : '112px', height: isA5 ? '92px' : '112px', display: 'block', margin: '0 auto', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#ffffff', padding: '4px' }}
+                  style={{ width: isA5 ? '84px' : '116px', height: isA5 ? '84px' : '116px', display: 'block', margin: '0 auto', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#ffffff', padding: '4px' }}
                 />
                 <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0f172a', marginTop: '3px' }}>Scan &amp; Pay</div>
               </div>
             )}
             <div>
-              <div style={{ height: '44px' }} />
+              <div style={{ height: isA5 ? '20px' : '32px' }} />
               <div style={{ borderTop: '1px dashed #94a3b8', paddingTop: '4px', fontWeight: 700, color: '#b91c1c' }}>
                 For {storeName} (Authorized Signatory)
               </div>
             </div>
+          </div>
           </div>
         </div>
         )}

@@ -2,12 +2,12 @@ import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
 
 /**
- * Captures a DOM element at high resolution and downloads it as an A4, A5, or 80mm thermal PDF.
+ * Captures a DOM element at high resolution and downloads it as an A4, A5 (Portrait/Landscape), or 80mm thermal PDF.
  */
 export async function saveElementAsPdf(
   element: HTMLElement,
   filename: string,
-  options?: { thermal?: boolean; format?: 'a4' | 'a5' | 'thermal' }
+  options?: { thermal?: boolean; format?: 'a4' | 'a5' | 'a5-landscape' | 'thermal' }
 ): Promise<void> {
   const canvas = await html2canvas(element, {
     scale: 2,
@@ -37,9 +37,10 @@ export async function saveElementAsPdf(
     return;
   }
 
-  const isA5 = fmt === 'a5';
+  const isA5Landscape = fmt === 'a5-landscape';
+  const isA5 = fmt === 'a5' || isA5Landscape;
   const pdf = new jsPDF({
-    orientation: 'portrait',
+    orientation: isA5Landscape ? 'landscape' : 'portrait',
     unit: 'mm',
     format: isA5 ? 'a5' : 'a4',
     compress: true,
@@ -47,7 +48,7 @@ export async function saveElementAsPdf(
 
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
-  const margin = isA5 ? 2.5 : 3;
+  const margin = isA5 ? 2.5 : 3.5;
   const maxW = pageWidth - margin * 2;
   const maxH = pageHeight - margin * 2;
 
