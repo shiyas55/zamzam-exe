@@ -134,8 +134,8 @@ export const DriverDashboard: React.FC = () => {
       : undefined;
 
     const previousOutstanding = orderPrevBal !== undefined
-      ? orderPrevBal
-      : (customerBalance - todayAmount);
+      ? Math.max(0, orderPrevBal)
+      : Math.max(0, customerBalance - todayAmount);
 
     const totalDue = previousOutstanding + todayAmount;
 

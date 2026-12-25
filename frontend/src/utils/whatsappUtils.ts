@@ -154,19 +154,15 @@ export function computeBillSummary(input: {
   paidAmount?: number | string;
 }): BillSummaryCalc {
   const round2 = (n: number) => Math.round((Math.max(0, n) + Number.EPSILON) * 100) / 100;
-  const roundSigned2 = (n: number) => {
-    const rounded = Math.round((n + Number.EPSILON) * 100) / 100;
-    return Object.is(rounded, -0) ? 0 : rounded;
-  };
   const billTotal = round2(Number(input.billTotal || 0));
   const discount = round2(Number(input.discount || 0));
   const gst = round2(Number(input.gst || 0));
-  const prevDue = roundSigned2(Number(input.prevDue || 0));
+  const prevDue = round2(Number(input.prevDue || 0));
   const cashPaid = round2(Number(input.cashPaid || 0));
   const gpayPaid = round2(Number(input.gpayPaid || 0));
   const totalPaid = round2(Math.max(cashPaid + gpayPaid, Number(input.paidAmount || 0)));
-  const billPlusPreDue = roundSigned2(prevDue + billTotal);
-  const netAccountDue = roundSigned2(billPlusPreDue - totalPaid);
+  const billPlusPreDue = round2(prevDue + billTotal);
+  const netAccountDue = round2(Math.max(0, billPlusPreDue - totalPaid));
   return {
     billTotal,
     discount,

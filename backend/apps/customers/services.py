@@ -105,18 +105,20 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
     (i.e. the balance owed BEFORE that day's orders, payments, and adjustments).
 
     Forward Chronological Carryover Principle:
-        - If an explicit "set to ₹X" opening adjustment exists on or before target_date,
-          the latest such anchor date D_adj <= target_date defines the exact opening
-          balance at the start of D_adj, and orders/payments/adjustments from D_adj
-          up to (but excluding) target_date carry forward cleanly (preserving advance/negative credits).
-        - Otherwise, starts from initial balance at first order (or OPENING_BALANCE entries)
-          and rolls forward all orders, completed payments, and adjustments strictly before target_date.
+        Opening Balance on Date D =
+            Customer Initial Balance (at first order/registration)
+            + Sum(Orders where order_date < D and status != CANCELLED)
+            - Sum(Completed Payments where received_at__date < D)
+            + Sum(Standalone Credit Adjustments where created_at__date < D
+                  occurring strictly after first order date)
+
+    If an explicit Fast Wholesale Entry adjustment exists on Date D, it overrides
+    as the authoritative opening balance for that business day.
 
     Returns: dict { str(customer_id): str(opening_balance_decimal_formatted) }
     """
     import datetime
     import re
-    import zoneinfo
     from decimal import Decimal
     from django.db.models import Sum
     from apps.orders.models import Order
@@ -125,10 +127,6 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
 
     if isinstance(target_date, str):
         target_date = datetime.date.fromisoformat(str(target_date).strip()[:10])
-
-    kolkata_tz = zoneinfo.ZoneInfo("Asia/Kolkata")
-    target_start = timezone.make_aware(datetime.datetime.combine(target_date, datetime.time.min), kolkata_tz)
-    target_end = timezone.make_aware(datetime.datetime.combine(target_date, datetime.time.max), kolkata_tz)
 
     customers_qs = Customer.objects.filter(is_active=True)
     if customer_ids:
@@ -139,30 +137,20 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
     if not cust_ids:
         return {}
 
-    # 1. Inspect explicit "set to ₹X" opening adjustments on or before target_date (in Asia/Kolkata)
+    # 1. Check for explicit Fast Wholesale Entry adjustment set on target_date
     target_adjs = {}
-    latest_anchor_adjs = {}  # cid -> (anchor_date, anchor_amount, adj_created_at)
-    all_set_adjs_qs = CreditTransaction.objects.filter(
+    target_adj_qs = CreditTransaction.objects.filter(
         customer_id__in=cust_ids,
         transaction_type=CreditTransaction.TransactionType.ADJUSTMENT,
         reference_order__isnull=True,
-        created_at__lte=target_end,
+        created_at__date=target_date,
     ).order_by("created_at", "id")
-    for adj in all_set_adjs_qs:
-        adj_ist_date = adj.created_at.astimezone(kolkata_tz).date()
-        notes = adj.notes or ""
-        m = re.search(r"set to ₹?(-?[\d\.]+)", notes)
-        if adj_ist_date == target_date:
-            if adj.customer_id not in target_adjs or "set to" in notes.lower():
-                target_adjs[adj.customer_id] = adj
-        if m:
-            anchor_val = Decimal(m.group(1)).quantize(Decimal("0.01"))
-            prev_anchor = latest_anchor_adjs.get(adj.customer_id)
-            # Keep the chronologically latest anchor date (tie-breaking by later created_at/id)
-            if prev_anchor is None or adj_ist_date >= prev_anchor[0]:
-                latest_anchor_adjs[adj.customer_id] = (adj_ist_date, anchor_val, adj.created_at)
+    for adj in target_adj_qs:
+        # Prioritize explicit "set to ₹" previous due adjustments
+        if adj.customer_id not in target_adjs or "set to" in (adj.notes or "").lower():
+            target_adjs[adj.customer_id] = adj
 
-    # 2. Find earliest order for each customer to determine initial starting balance (when no anchor exists)
+    # 2. Find earliest order for each customer to determine initial starting balance
     earliest_orders = {}
     for o in (
         Order.objects.filter(customer_id__in=cust_ids)
@@ -191,40 +179,33 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
                 elif cs.balance_after is not None:
                     initial_balances[cid] = cs.balance_after - cs.amount
 
-    # 3. Orders prior to target_date (grouped cleanly by customer & order_date for anchor support)
-    orders_rows = (
+    # 3. Sum of non-cancelled orders prior to target_date
+    orders_agg = (
         Order.objects.filter(customer_id__in=cust_ids, order_date__lt=target_date)
         .exclude(status=Order.Status.CANCELLED)
-        .values("customer_id", "order_date")
+        .values("customer_id")
         .annotate(total=Sum("total_amount"))
     )
-    orders_by_cust_date = {}
-    orders_by_cust = {}
-    for row in orders_rows:
-        cid = row["customer_id"]
-        amt = row["total"] or Decimal("0.00")
-        orders_by_cust[cid] = orders_by_cust.get(cid, Decimal("0.00")) + amt
-        orders_by_cust_date.setdefault(cid, []).append((row["order_date"], amt))
+    orders_by_cust = {row["customer_id"]: row["total"] for row in orders_agg}
 
-    # 4. Completed payments prior to target_start (explicit Asia/Kolkata boundary)
-    payments_rows = (
+    # 4. Sum of completed payments prior to target_date
+    payments_agg = (
         Payment.objects.filter(
             customer_id__in=cust_ids,
             status=Payment.Status.COMPLETED,
-            received_at__lt=target_start,
+            received_at__date__lt=target_date,
         )
-        .values("customer_id", "received_at", "amount")
+        .values("customer_id")
+        .annotate(total=Sum("amount"))
     )
-    payments_by_cust_date = {}
-    payments_by_cust = {}
-    for row in payments_rows:
-        cid = row["customer_id"]
-        amt = row["amount"] or Decimal("0.00")
-        p_date = row["received_at"].astimezone(kolkata_tz).date()
-        payments_by_cust[cid] = payments_by_cust.get(cid, Decimal("0.00")) + amt
-        payments_by_cust_date.setdefault(cid, []).append((p_date, amt))
+    payments_by_cust = {row["customer_id"]: row["total"] for row in payments_agg}
 
-    # 4b. Inspect orphaned CREDIT_SALE rows (from legacy deleted orders whose reference_order became NULL)
+    # 4b. Inspect orphaned CREDIT_SALE rows (from deleted orders whose reference_order became NULL)
+    # A deletion adjustment ("Order #<num> was deleted") must only subtract from balances
+    # if that deleted order's CREDIT_SALE happened strictly before the customer's earliest
+    # remaining order (meaning it was already baked into init_bal). Otherwise the deleted order
+    # is neither in init_bal nor in orders_agg, so applying the negative deletion adjustment
+    # would wrongly double-subtract the deleted order amount.
     orphaned_sales_by_cust = {}
     for row in CreditTransaction.objects.filter(
         customer_id__in=cust_ids,
@@ -235,16 +216,15 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
         if m:
             orphaned_sales_by_cust.setdefault(row["customer_id"], {})[m.group(1)] = row["created_at"]
 
-    # 5. Standalone adjustments prior to target_start
+    # 5. Sum of standalone adjustments strictly after first order date and before target_date
     adjs_qs = CreditTransaction.objects.filter(
         customer_id__in=cust_ids,
         transaction_type=CreditTransaction.TransactionType.ADJUSTMENT,
         reference_order__isnull=True,
-        created_at__lt=target_start,
+        created_at__date__lt=target_date,
     ).values("customer_id", "created_at", "amount", "notes")
     adjs_by_cust = {}
     adjs_before_target_all = {}
-    non_set_adjs_list = {}
     for row in adjs_qs:
         cid = row["customer_id"]
         notes = row.get("notes") or ""
@@ -256,22 +236,19 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
                 continue
 
         adjs_before_target_all[cid] = adjs_before_target_all.get(cid, Decimal("0.00")) + row["amount"]
-        adj_date = row["created_at"].astimezone(kolkata_tz).date()
-        if not re.search(r"set to ₹?(-?[\d\.]+)", notes):
-            non_set_adjs_list.setdefault(cid, []).append((adj_date, row["amount"]))
-
         f_date = first_order_dates.get(cid)
         eo_sale_ts = earliest_sale_created_at.get(cid)
+        adj_date = timezone.localdate(row["created_at"])
         if f_date is None or adj_date > f_date or (eo_sale_ts and row["created_at"] > eo_sale_ts):
             adjs_by_cust[cid] = adjs_by_cust.get(cid, Decimal("0.00")) + row["amount"]
 
-    # 6. Opening balance entries created at customer registration
+    # 6. Opening balance entries created at customer registration (for customers with 0 orders yet)
     opening_entries_by_cust = {}
     for row in CreditTransaction.objects.filter(
         customer_id__in=cust_ids,
         transaction_type=CreditTransaction.TransactionType.OPENING_BALANCE,
     ).values("customer_id", "created_at", "amount"):
-        if row["created_at"].astimezone(kolkata_tz).date() <= target_date:
+        if timezone.localdate(row["created_at"]) <= target_date:
             cid = row["customer_id"]
             opening_entries_by_cust[cid] = opening_entries_by_cust.get(cid, Decimal("0.00")) + row["amount"]
 
@@ -280,10 +257,10 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
         cid = c["id"]
         cid_str = str(cid)
 
-        # Explicit adjustment on target_date takes highest priority
+        # Explicit adjustment takes first priority
         if cid in target_adjs:
             adj = target_adjs[cid]
-            m = re.search(r"set to ₹?(-?[\d\.]+)", adj.notes or "")
+            m = re.search(r"set to ₹?([\d\.]+)", adj.notes or "")
             if m:
                 results[cid_str] = str(Decimal(m.group(1)).quantize(Decimal("0.01")))
                 continue
@@ -291,31 +268,22 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
                 results[cid_str] = str(Decimal(adj.balance_after).quantize(Decimal("0.01")))
                 continue
 
-        # If an earlier "set to ₹X" opening anchor exists, replay cleanly from that anchor date forward
-        anchor = latest_anchor_adjs.get(cid)
-        if anchor is not None and anchor[0] < target_date:
-            anchor_date, anchor_val, _ = anchor
-            o_sum = sum((amt for d, amt in orders_by_cust_date.get(cid, []) if d >= anchor_date), Decimal("0.00"))
-            p_sum = sum((amt for d, amt in payments_by_cust_date.get(cid, []) if d >= anchor_date), Decimal("0.00"))
-            a_sum = sum((amt for d, amt in non_set_adjs_list.get(cid, []) if d >= anchor_date), Decimal("0.00"))
-            opening = anchor_val + o_sum - p_sum + a_sum
-            results[cid_str] = str(opening.quantize(Decimal("0.01")))
-            continue
-
         f_date = first_order_dates.get(cid)
-        # If target_date is exactly the first order day (and no anchor existed), use initial recorded balance
+        # If target_date is exactly the first order day, opening is the initial recorded balance
         if f_date and f_date == target_date:
             init_bal = initial_balances.get(cid, Decimal("0.00"))
             results[cid_str] = str(init_bal.quantize(Decimal("0.01")))
             continue
 
-        # If target_date is strictly before the first order ever existed, use pre-order ledger activity before target_date
+        # If target_date is strictly before the first order ever existed, use any pre-order ledger activity before target_date
         if f_date and f_date > target_date:
             pre_opening = (
                 opening_entries_by_cust.get(cid, Decimal("0.00"))
                 - payments_by_cust.get(cid, Decimal("0.00"))
                 + adjs_before_target_all.get(cid, Decimal("0.00"))
             )
+            if pre_opening < Decimal("0.00"):
+                pre_opening = Decimal("0.00")
             results[cid_str] = str(pre_opening.quantize(Decimal("0.01")))
             continue
 
@@ -325,6 +293,8 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
         adjs_sum = adjs_by_cust.get(cid, Decimal("0.00"))
 
         opening = init_bal + orders_sum - payments_sum + adjs_sum
+        if opening < Decimal("0.00"):
+            opening = Decimal("0.00")
         results[cid_str] = str(opening.quantize(Decimal("0.01")))
 
     return results

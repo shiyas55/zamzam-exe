@@ -229,12 +229,6 @@ class PaymentViewSet(viewsets.ModelViewSet):
         from apps.orders.models import Order
         from apps.credits.models import CreditTransaction
         from apps.payments.services import record_payment_service
-        import zoneinfo
-
-        kolkata_tz = zoneinfo.ZoneInfo("Asia/Kolkata")
-        day_start = timezone.make_aware(datetime.datetime.combine(target_date, datetime.time.min), kolkata_tz)
-        day_end = timezone.make_aware(datetime.datetime.combine(target_date, datetime.time.max), kolkata_tz)
-        payment_time = timezone.make_aware(datetime.datetime.combine(target_date, datetime.time(12, 0)), kolkata_tz)
 
         with transaction.atomic():
             try:
@@ -243,15 +237,13 @@ class PaymentViewSet(viewsets.ModelViewSet):
                 return Response({"error": "Customer not found."}, status=status.HTTP_404_NOT_FOUND)
 
             order = Order.objects.filter(id=order_id).first() if order_id else None
+            payment_time = timezone.make_aware(datetime.datetime.combine(target_date, datetime.time(12, 0)))
 
             results = {}
             for method, target_amt in [(Payment.Method.CASH, target_cash), (Payment.Method.GPAY_UPI, target_gpay)]:
-                # Always refresh locked customer row before each method so Cash + GPay changes in one call never use stale balances
-                customer.refresh_from_db(fields=["current_balance", "updated_at"])
-
                 existing_pays = list(Payment.objects.filter(
                     customer=customer,
-                    received_at__range=(day_start, day_end),
+                    received_at__date=target_date,
                     payment_method=method,
                     status=Payment.Status.COMPLETED
                 ).order_by("created_at"))
@@ -283,7 +275,6 @@ class PaymentViewSet(viewsets.ModelViewSet):
                         received_at=payment_time,
                     )
                     CreditTransaction.objects.filter(reference_payment=p).update(created_at=payment_time)
-                    customer.refresh_from_db(fields=["current_balance", "updated_at"])
                     results[method] = str(target_amt)
                 else:
                     # Payment was edited: adjust primary payment and delete any extra duplicates
@@ -307,9 +298,7 @@ class PaymentViewSet(viewsets.ModelViewSet):
                         ledger_tx.amount = -target_amt
                         ledger_tx.balance_after = customer.current_balance
                         ledger_tx.created_at = payment_time
-                        if order and not ledger_tx.reference_order_id:
-                            ledger_tx.reference_order = order
-                        ledger_tx.save(update_fields=["amount", "balance_after", "created_at", "reference_order", "updated_at"])
+                        ledger_tx.save(update_fields=["amount", "balance_after", "created_at", "updated_at"])
                     else:
                         tx_type = (
                             CreditTransaction.TransactionType.CASH_PAYMENT
@@ -329,7 +318,6 @@ class PaymentViewSet(viewsets.ModelViewSet):
                         )
                     results[method] = str(target_amt)
 
-            customer.refresh_from_db(fields=["current_balance", "updated_at"])
             return Response({
                 "status": "success",
                 "customer_id": str(customer.id),

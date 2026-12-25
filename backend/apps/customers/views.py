@@ -396,37 +396,6 @@ class CustomerViewSet(viewsets.ModelViewSet):
         balances = get_customers_opening_balances_for_date(target_date=date_param)
         return Response(balances, status=status.HTTP_200_OK)
 
-    @extend_schema(responses={200: drf_serializers.DictField()})
-    @action(detail=False, methods=["post"], url_path="reconcile-balances", permission_classes=[IsManagerOrOwner])
-    def reconcile_balances(self, request):
-        """
-        Reconciles Customer.current_balance against the sum of CreditTransaction entries
-        for any customer whose cached balance drifted due to concurrent/legacy payment swaps.
-        """
-        from django.db import transaction
-        from django.db.models import Sum
-        from apps.credits.models import CreditTransaction
-
-        fixed = []
-        with transaction.atomic():
-            ledger_sums = {
-                row["customer_id"]: (row["total"] or Decimal("0.00")).quantize(Decimal("0.01"))
-                for row in CreditTransaction.objects.values("customer_id").annotate(total=Sum("amount"))
-            }
-            for cust in Customer.objects.select_for_update().filter(id__in=ledger_sums.keys()):
-                expected = ledger_sums[cust.id]
-                if cust.current_balance != expected:
-                    old_bal = cust.current_balance
-                    cust.current_balance = expected
-                    cust.save(update_fields=["current_balance", "updated_at"])
-                    fixed.append({
-                        "customer_id": str(cust.id),
-                        "name": cust.name,
-                        "old_balance": str(old_bal),
-                        "new_balance": str(expected),
-                    })
-        return Response({"fixed_count": len(fixed), "fixed": fixed}, status=status.HTTP_200_OK)
-
 
 class CustomerProductPriceViewSet(viewsets.ModelViewSet):
     """

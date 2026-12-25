@@ -45,7 +45,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { settingsService } from '../../services/settingsService';
-import { apiClient } from '../../services/apiClient';
 import { useQrCodeDataUrl, DEFAULT_PAYMENT_QR_DATA, DEFAULT_UPI_ID } from '../../utils/qrCode';
 import {
   checkWhatsAppBridgeStatus,
@@ -152,8 +151,6 @@ export const SettingsPage: React.FC = () => {
   const [invoiceQrUrl, setInvoiceQrUrl] = useState('');
   const [invoiceNotes, setInvoiceNotes] = useState('');
   const qrPreviewDataUrl = useQrCodeDataUrl(invoiceQrUrl, 120);
-  const [reconcilingBalances, setReconcilingBalances] = useState(false);
-  const [reconcileResult, setReconcileResult] = useState<string | null>(null);
 
   // WhatsApp Upgrade Plan & License Key state
   const [whatsappIsLocked, setWhatsappIsLocked] = useState(false);
@@ -2827,65 +2824,9 @@ export const SettingsPage: React.FC = () => {
 
       {/* TAB 2: DATABASE STORAGE LEVEL & BACKUP DISASTER RECOVERY */}
       {activeTab === 'database' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-          <div style={{
-            backgroundColor: 'var(--bg-card)',
-            border: '1px solid var(--border)',
-            borderRadius: '14px',
-            padding: '1.25rem 1.5rem',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '1rem',
-          }}>
-            <div>
-              <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                Customer Ledger Balance Reconciliation
-              </h4>
-              <p style={{ margin: '0.25rem 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                Verifies every shop&apos;s balance against all orders, payments, and adjustments and fixes any mismatch.
-              </p>
-              {reconcileResult && (
-                <p style={{ margin: '0.4rem 0 0', fontSize: '0.82rem', fontWeight: 700, color: '#15803d' }}>
-                  {reconcileResult}
-                </p>
-              )}
-            </div>
-            <button
-              type="button"
-              disabled={reconcilingBalances}
-              className="btn btn-secondary"
-              onClick={async () => {
-                try {
-                  setReconcilingBalances(true);
-                  setReconcileResult(null);
-                  const res = await apiClient.post<{ fixed_count: number; fixed: Array<{ name: string; old_balance: string; new_balance: string }> }>(
-                    '/customers/reconcile-balances/',
-                    {}
-                  );
-                  if (res.fixed_count === 0) {
-                    setReconcileResult('All customer shop balances already match the ledger 100%.');
-                  } else {
-                    const summary = res.fixed.map((f) => `${f.name}: ₹${f.old_balance} → ₹${f.new_balance}`).join(', ');
-                    setReconcileResult(`Fixed ${res.fixed_count} shop(s): ${summary}`);
-                  }
-                } catch (err: unknown) {
-                  setReconcileResult(err instanceof Error ? err.message : 'Failed to reconcile balances.');
-                } finally {
-                  setReconcilingBalances(false);
-                }
-              }}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700 }}
-            >
-              <RefreshCw size={15} className={reconcilingBalances ? 'animate-spin' : ''} />
-              <span>{reconcilingBalances ? 'Checking...' : 'Reconcile Shop Balances'}</span>
-            </button>
-          </div>
-          <React.Suspense fallback={<div style={{ padding: '3rem', textAlign: 'center' }}><div className="spinner" /></div>}>
-            <DatabaseStorageBackupSection />
-          </React.Suspense>
-        </div>
+        <React.Suspense fallback={<div style={{ padding: '3rem', textAlign: 'center' }}><div className="spinner" /></div>}>
+          <DatabaseStorageBackupSection />
+        </React.Suspense>
       )}
 
       {/* TAB 3: SYSTEM ACTIVITY HISTORY & AUDIT LOG */}
