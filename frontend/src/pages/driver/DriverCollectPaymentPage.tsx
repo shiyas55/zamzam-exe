@@ -117,8 +117,8 @@ export const DriverCollectPaymentPage: React.FC = () => {
         : undefined;
 
       previousOutstanding = orderPrevBal !== undefined
-        ? Math.max(0, orderPrevBal)
-        : Math.max(0, customerBal - todayAmount);
+        ? orderPrevBal
+        : (customerBal - todayAmount);
       totalDue = previousOutstanding + todayAmount;
     } else {
       // Customer with outstanding credit but no today's order

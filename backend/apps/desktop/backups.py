@@ -248,4 +248,9 @@ def restore_snapshot(payload):
                 for statement in connection.ops.sequence_reset_sql(no_style(), business_models() + [BackupRun]):
                     cursor.execute(statement)
             connection.check_constraints()
+        try:
+            from apps.customers.services import reconcile_all_customer_balances
+            reconcile_all_customer_balances()
+        except Exception:
+            pass
         return len(records), safety.name

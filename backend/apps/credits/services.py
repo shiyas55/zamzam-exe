@@ -54,7 +54,8 @@ def record_credit_sale_service(order, recorded_by=None):
             return None
 
         customer = Customer.objects.select_for_update().get(id=order.customer_id)
-        new_balance = (customer.current_balance + amount).quantize(Decimal("0.01"))
+        old_balance = Decimal(str(customer.current_balance or "0.00")).quantize(Decimal("0.01"))
+        new_balance = (old_balance + amount).quantize(Decimal("0.01"))
         customer.current_balance = new_balance
         customer.save(update_fields=["current_balance", "updated_at"])
 

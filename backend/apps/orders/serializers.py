@@ -128,30 +128,30 @@ class OrderSerializer(serializers.ModelSerializer):
     @extend_schema_field(OpenApiTypes.STR)
     def get_previous_balance(self, obj):
         try:
-            # Fast path: use prefetched credit_ledger_entries (0 database queries)
-            has_prefetched = hasattr(obj, "_prefetched_objects_cache") and "credit_ledger_entries" in obj._prefetched_objects_cache
-            if has_prefetched:
-                tx = next((t for t in obj.credit_ledger_entries.all() if t.transaction_type == "CREDIT_SALE"), None)
-                if tx:
-                    if tx.balance_before is not None:
-                        return str(tx.balance_before)
-                    elif tx.balance_after is not None and tx.amount is not None:
-                        return str((tx.balance_after - tx.amount).quantize(Decimal("0.01")))
-
-            # Check request context batch cache if provided
+            # 1. Request-level batch cache populated by OrderViewSet (authoritative opening balance for order_date)
             ctx_cache = self.context.get("_opening_balances_cache") if self.context else None
-            if ctx_cache is not None:
-                c_key = f"{obj.order_date}_{obj.customer_id}"
-                if c_key in ctx_cache:
-                    return ctx_cache[c_key]
+            c_key = f"{obj.order_date}_{obj.customer_id}"
+            if ctx_cache is not None and c_key in ctx_cache:
+                return ctx_cache[c_key]
 
-            if not has_prefetched:
-                tx = obj.credit_ledger_entries.filter(transaction_type="CREDIT_SALE").first()
-                if tx:
-                    if tx.balance_before is not None:
-                        return str(tx.balance_before)
-                    elif tx.balance_after is not None and tx.amount is not None:
-                        return str((tx.balance_after - tx.amount).quantize(Decimal("0.01")))
+            # 2. Instance-level cache for single/list serializers outside OrderViewSet batch cache
+            if not hasattr(self, "_local_opening_cache"):
+                self._local_opening_cache = {}
+            if c_key not in self._local_opening_cache and obj.order_date and obj.customer_id:
+                from apps.customers.services import get_customers_opening_balances_for_date
+                bal_map = get_customers_opening_balances_for_date(obj.order_date, [obj.customer_id])
+                if str(obj.customer_id) in bal_map:
+                    self._local_opening_cache[c_key] = bal_map[str(obj.customer_id)]
+            if c_key in self._local_opening_cache:
+                return self._local_opening_cache[c_key]
+
+            # 3. Fallback to recorded ledger snapshot
+            tx = obj.credit_ledger_entries.filter(transaction_type="CREDIT_SALE").first()
+            if tx:
+                if tx.balance_before is not None:
+                    return str(tx.balance_before)
+                elif tx.balance_after is not None and tx.amount is not None:
+                    return str((tx.balance_after - tx.amount).quantize(Decimal("0.01")))
         except Exception:
             pass
         return "0.00"

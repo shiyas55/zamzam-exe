@@ -373,7 +373,7 @@ def update_order_service(
                 customer.save(update_fields=["current_balance", "updated_at"])
                 # Update the CREDIT_SALE entry in-place: amount = new total, adjust balance_after
                 new_sale_amount = (sale_tx.amount + delta).quantize(Decimal("0.01"))
-                new_sale_balance_after = (sale_tx.balance_after + delta).quantize(Decimal("0.01"))
+                new_sale_balance_after = ((sale_tx.balance_after if sale_tx.balance_after is not None else new_balance) + delta).quantize(Decimal("0.01"))
                 sale_tx.amount = new_sale_amount
                 sale_tx.balance_after = new_sale_balance_after
                 sale_tx.notes = (

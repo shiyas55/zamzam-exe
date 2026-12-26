@@ -64,6 +64,39 @@ class OrderViewSet(viewsets.ModelViewSet):
 
         return Order.objects.none()
 
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        items = list(page) if page is not None else list(queryset)
+        ctx = self.get_serializer_context()
+        ctx["_opening_balances_cache"] = self._build_opening_balances_cache(items)
+        serializer = self.get_serializer(items, many=True, context=ctx)
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)
+
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        ctx = self.get_serializer_context()
+        ctx["_opening_balances_cache"] = self._build_opening_balances_cache([instance])
+        serializer = self.get_serializer(instance, context=ctx)
+        return Response(serializer.data)
+
+    @staticmethod
+    def _build_opening_balances_cache(orders):
+        from collections import defaultdict
+        from apps.customers.services import get_customers_opening_balances_for_date
+        by_date = defaultdict(set)
+        for o in orders:
+            if getattr(o, "order_date", None) and getattr(o, "customer_id", None):
+                by_date[o.order_date].add(o.customer_id)
+        cache = {}
+        for o_date, cids in by_date.items():
+            bal_map = get_customers_opening_balances_for_date(o_date, list(cids))
+            for cid_str, bal in bal_map.items():
+                cache[f"{o_date}_{cid_str}"] = bal
+        return cache
+
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)

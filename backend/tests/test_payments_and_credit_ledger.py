@@ -430,3 +430,87 @@ class PaymentAndCreditLedgerTests(APITestCase):
 
         bal = self.client.get("/api/v1/customers/balances-for-date/?date=2026-12-10")
         self.assertEqual(Decimal(bal.data[str(self.shop.id)]), Decimal("1500.00"))
+
+    def test_unified_pre_due_across_all_views_after_payment_swap_and_same_day_edit(self):
+        """
+        Regression test for:
+        1) sync_daily_payment switching Cash <-> GPay in one save (corrupted current_balance on 12 shops)
+        2) Same-day payment recorded before order update (distorted Order.previous_balance vs Fast Wholesale Entry)
+        3) Signed advance carryover (-160.00) & reconcile_all_customer_balances() self-healing.
+        """
+        from apps.customers.services import reconcile_all_customer_balances
+        self.client.force_authenticate(user=self.owner)
+
+        # Day 1 (Dec 25): Opening 1582.00 + Bill 833.00 -> 2415.00
+        self.client.post(f"/api/v1/customers/{self.shop.id}/set-balance/", {
+            "balance": "1582.00",
+            "date": "2026-12-25",
+        }, format="json")
+        o_day1 = self.client.post("/api/v1/orders/", {
+            "customer_id": str(self.shop.id),
+            "order_date": "2026-12-25",
+            "items": [{"product_id": str(self.product.id), "quantity": 10}],  # 350.00 -> total 1932
+        }, format="json").data["id"]
+
+        # Record GPay 500, then switch to Cash 500 on same day
+        self.client.post("/api/v1/payments/sync-daily-payment/", {
+            "customer_id": str(self.shop.id),
+            "date": "2026-12-25",
+            "cash_amount": "0.00",
+            "gpay_amount": "500.00",
+            "order_id": o_day1,
+        }, format="json")
+        swap_res = self.client.post("/api/v1/payments/sync-daily-payment/", {
+            "customer_id": str(self.shop.id),
+            "date": "2026-12-25",
+            "cash_amount": "500.00",
+            "gpay_amount": "0.00",
+            "order_id": o_day1,
+        }, format="json")
+        self.assertEqual(swap_res.status_code, status.HTTP_200_OK)
+        self.shop.refresh_from_db()
+        # 1582 + 350 - 500 = 1432.00
+        self.assertEqual(self.shop.current_balance, Decimal("1432.00"))
+
+        # Day 2 (Dec 26): Create order 175.00, record GPay 2000.00 (creates -393.00 advance), then edit order AFTER payment
+        o_day2 = self.client.post("/api/v1/orders/", {
+            "customer_id": str(self.shop.id),
+            "order_date": "2026-12-26",
+            "items": [{"product_id": str(self.product.id), "quantity": 5}],  # 175.00
+        }, format="json").data["id"]
+        self.client.post("/api/v1/payments/sync-daily-payment/", {
+            "customer_id": str(self.shop.id),
+            "date": "2026-12-26",
+            "cash_amount": "0.00",
+            "gpay_amount": "2000.00",
+            "order_id": o_day2,
+        }, format="json")
+        self.client.patch(f"/api/v1/orders/{o_day2}/", {
+            "items": [{"product_id": str(self.product.id), "quantity": 6}],  # 210.00
+        }, format="json")
+
+        # Both balances-for-date AND Order list/detail MUST report identical Dec 26 Pre-Due (1432.00)
+        bal26 = Decimal(self.client.get("/api/v1/customers/balances-for-date/?date=2026-12-26").data[str(self.shop.id)])
+        order26_detail = Decimal(self.client.get(f"/api/v1/orders/{o_day2}/").data["previous_balance"])
+        order26_list = Decimal(self.client.get("/api/v1/orders/?date=2026-12-26").data["results"][0]["previous_balance"])
+        self.assertEqual(bal26, Decimal("1432.00"))
+        self.assertEqual(order26_detail, Decimal("1432.00"))
+        self.assertEqual(order26_list, Decimal("1432.00"))
+
+        # Day 3 (Dec 27): Negative advance (1432 + 210 - 2000 = -358.00) carries over identically
+        o_day3 = self.client.post("/api/v1/orders/", {
+            "customer_id": str(self.shop.id),
+            "order_date": "2026-12-27",
+            "items": [{"product_id": str(self.product.id), "quantity": 10}],  # 350.00
+        }, format="json").data["id"]
+        bal27 = Decimal(self.client.get("/api/v1/customers/balances-for-date/?date=2026-12-27").data[str(self.shop.id)])
+        order27_detail = Decimal(self.client.get(f"/api/v1/orders/{o_day3}/").data["previous_balance"])
+        self.assertEqual(bal27, Decimal("-358.00"))
+        self.assertEqual(order27_detail, Decimal("-358.00"))
+
+        # Simulate corrupted DB balance from legacy v2.7 bug and verify reconcile_all_customer_balances() heals it
+        Customer.objects.filter(pk=self.shop.pk).update(current_balance=Decimal("999.00"))
+        fixed = reconcile_all_customer_balances()
+        self.assertEqual(len(fixed), 1)
+        self.shop.refresh_from_db()
+        self.assertEqual(self.shop.current_balance, Decimal("-8.00"))

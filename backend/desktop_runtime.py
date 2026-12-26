@@ -133,6 +133,11 @@ def run(args, root):
         django.setup()
         from django.core.management import call_command
         call_command("migrate", interactive=False, verbosity=0)
+        try:
+            from apps.customers.services import reconcile_all_customer_balances
+            reconcile_all_customer_balances()
+        except Exception:
+            pass
         from django.core.wsgi import get_wsgi_application
         from waitress import create_server
         server = create_server(get_wsgi_application(), host="127.0.0.1", port=0, threads=6,
