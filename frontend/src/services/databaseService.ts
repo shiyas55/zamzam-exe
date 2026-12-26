@@ -1,4 +1,5 @@
 import { apiClient, API_BASE_URL } from './apiClient';
+import { getLocalDateString } from '../utils/formatters';
 
 export interface DatabaseModuleStat {
   id: string;
@@ -152,7 +153,7 @@ export const databaseService = {
     const blob = await response.blob();
     const contentDisposition = response.headers.get('Content-Disposition');
     const ext = payload.format === 'sql' ? 'sql' : 'json';
-    let filename = `zamzam_backup_${payload.type}_${new Date().toISOString().slice(0, 10)}.${ext}`;
+    let filename = `zamzam_backup_${payload.type}_${getLocalDateString()}.${ext}`;
 
     if (contentDisposition) {
       const match = contentDisposition.match(/filename="?([^"]+)"?/);

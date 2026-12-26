@@ -5,6 +5,7 @@ import {
   AttendanceItem,
   SaveAttendanceRecord,
 } from '../../services/nativeDbService';
+import { getLocalDateString } from '../../utils/formatters';
 import {
   UserCheck,
   Calendar,
@@ -21,7 +22,7 @@ import {
 } from 'lucide-react';
 
 export const AttendancePage: React.FC = () => {
-  const [selectedDate, setSelectedDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = useState<string>(() => getLocalDateString());
   const [staffList, setStaffList] = useState<StaffItem[]>([]);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -123,9 +124,10 @@ export const AttendancePage: React.FC = () => {
 
   // Navigate date
   const changeDateBy = (days: number) => {
-    const d = new Date(selectedDate);
+    const [y, m, day] = selectedDate.split('-').map(Number);
+    const d = new Date(y, m - 1, day);
     d.setDate(d.getDate() + days);
-    setSelectedDate(d.toISOString().split('T')[0]);
+    setSelectedDate(getLocalDateString(d));
   };
 
   return (

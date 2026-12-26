@@ -2,7 +2,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { orderService } from '../../services/orderService';
 import { routeService } from '../../services/routeService';
 import { Order, Route } from '../../types';
-import { formatCurrency, formatDate } from '../../utils/formatters';
+import { formatCurrency, formatDate, getLocalDateString } from '../../utils/formatters';
 import { apiClient } from '../../services/apiClient';
 import {
   Search,
@@ -275,10 +275,10 @@ export const OrdersPage: React.FC = () => {
                 height: '34px',
                 padding: '0 0.55rem',
                 fontSize: '0.78rem',
-                fontWeight: selectedDate === new Date().toISOString().split('T')[0] ? 700 : 500,
-                background: selectedDate === new Date().toISOString().split('T')[0] ? '#eff6ff' : undefined,
-                borderColor: selectedDate === new Date().toISOString().split('T')[0] ? '#93c5fd' : undefined,
-                color: selectedDate === new Date().toISOString().split('T')[0] ? '#1d4ed8' : undefined,
+                fontWeight: selectedDate === getLocalDateString() ? 700 : 500,
+                background: selectedDate === getLocalDateString() ? '#eff6ff' : undefined,
+                borderColor: selectedDate === getLocalDateString() ? '#93c5fd' : undefined,
+                color: selectedDate === getLocalDateString() ? '#1d4ed8' : undefined,
               }}
               onClick={() => setQuickDate('today')}
               title="Show orders for today"

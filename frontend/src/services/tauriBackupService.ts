@@ -178,7 +178,7 @@ export const tauriBackupService = {
     // Update config status
     cfg.last_successful_backup = now.toLocaleString();
     cfg.last_backup_status = 'SUCCESS';
-    cfg.last_backup_date = now.toISOString().slice(0, 10);
+    cfg.last_backup_date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     cfg.last_error = null;
     await this.saveConfig(cfg);
 

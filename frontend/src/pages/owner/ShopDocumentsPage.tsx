@@ -5,7 +5,7 @@ import {
   BusinessDocument,
   BusinessDocumentType,
 } from '../../services/businessDocumentService';
-import { formatDate } from '../../utils/formatters';
+import { formatDate, getLocalDateString } from '../../utils/formatters';
 import { compressImages } from '../../utils/imageCompression';
 import {
   ShieldCheck,
@@ -161,7 +161,7 @@ export const ShopDocumentsPage: React.FC = () => {
 
   /* ── Stats ── */
   const stats = useMemo(() => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateString();
     const totalStorage = documents.reduce((s, d) => s + (d.file_size || 0), 0);
     const expired = documents.filter((d) => d.expiry_date && d.expiry_date < today).length;
     const expiringSoon = documents.filter((d) => {
@@ -642,7 +642,7 @@ export const ShopDocumentsPage: React.FC = () => {
         >
           {filtered.map((doc) => {
             const typeConfig = DOC_TYPES[doc.document_type] || DOC_TYPES.OTHER;
-            const today = new Date().toISOString().split('T')[0];
+            const today = getLocalDateString();
             const isExpired = doc.expiry_date && doc.expiry_date < today;
             const isExpiringSoon =
               doc.expiry_date &&

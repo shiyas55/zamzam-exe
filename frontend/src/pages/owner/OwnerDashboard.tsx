@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { reportService, DateFilterParams } from '../../services/reportService';
 import { DashboardSummary, DatePreset } from '../../types';
-import { formatCurrency } from '../../utils/formatters';
+import { formatCurrency, getLocalDateString } from '../../utils/formatters';
 import { BRAND_CONFIG } from '../../config/brandConfig';
 import { OwnerGraphSheet } from '../../components/OwnerGraphSheet';
 
@@ -40,7 +40,7 @@ export const OwnerDashboard: React.FC = () => {
   // Date Filtering State
   const [datePreset, setDatePreset] = useState<DatePreset>('today');
   const [selectedDate, setSelectedDate] = useState<string>(() => {
-    return new Date().toISOString().split('T')[0];
+    return getLocalDateString();
   });
   const [showDatePicker, setShowDatePicker] = useState(false);
 

@@ -2,7 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { expenseService } from '../../services/expenseService';
 import { routeService } from '../../services/routeService';
 import { DriverExpense, DriverExpenseCategory, DriverExpenseSummary, Driver, Route } from '../../types';
-import { formatCurrency, formatDate } from '../../utils/formatters';
+import { formatCurrency, formatDate, getLocalDateString } from '../../utils/formatters';
 import {
   Plus,
   X,
@@ -77,7 +77,7 @@ export const ExpensesPage: React.FC = () => {
     payment_method: 'CASH' as 'CASH' | 'GPAY_UPI',
     driver: '',
     amount: '',
-    date: new Date().toISOString().split('T')[0],
+    date: getLocalDateString(),
     notes: '',
     receipt_reference: '',
   });
@@ -153,7 +153,7 @@ export const ExpensesPage: React.FC = () => {
         payment_method: 'CASH',
         driver: '',
         amount: '',
-        date: new Date().toISOString().split('T')[0],
+        date: getLocalDateString(),
         notes: '',
         receipt_reference: '',
       });
@@ -923,7 +923,7 @@ export const ExpensesPage: React.FC = () => {
                     {showAdvanced ? '▲ Hide Extra Details' : '▼ More Options (Change Date, Driver, Bill Ref)'}
                   </span>
                   <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                    {formData.date === new Date().toISOString().split('T')[0] ? 'Date: Today' : `Date: ${formData.date}`}
+                    {formData.date === getLocalDateString() ? 'Date: Today' : `Date: ${formData.date}`}
                   </span>
                 </button>
 
@@ -938,13 +938,13 @@ export const ExpensesPage: React.FC = () => {
                         <div style={{ display: 'flex', gap: '0.3rem' }}>
                           <button
                             type="button"
-                            onClick={() => setFormData({ ...formData, date: new Date().toISOString().split('T')[0] })}
+                            onClick={() => setFormData({ ...formData, date: getLocalDateString() })}
                             style={{
                               padding: '2px 6px',
                               fontSize: '0.7rem',
                               fontWeight: 700,
-                              backgroundColor: formData.date === new Date().toISOString().split('T')[0] ? '#fee2e2' : '#f1f5f9',
-                              color: formData.date === new Date().toISOString().split('T')[0] ? '#dc2626' : '#475569',
+                              backgroundColor: formData.date === getLocalDateString() ? '#fee2e2' : '#f1f5f9',
+                              color: formData.date === getLocalDateString() ? '#dc2626' : '#475569',
                               border: '1px solid #cbd5e1',
                               borderRadius: '4px',
                               cursor: 'pointer',
@@ -957,7 +957,7 @@ export const ExpensesPage: React.FC = () => {
                             onClick={() => {
                               const y = new Date();
                               y.setDate(y.getDate() - 1);
-                              setFormData({ ...formData, date: y.toISOString().split('T')[0] });
+                              setFormData({ ...formData, date: getLocalDateString(y) });
                             }}
                             style={{
                               padding: '2px 6px',

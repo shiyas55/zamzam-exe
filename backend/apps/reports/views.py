@@ -1,4 +1,5 @@
 import datetime
+import zoneinfo
 from decimal import Decimal
 from django.db.models import Sum, Count, Q
 from django.utils import timezone
@@ -15,6 +16,18 @@ from apps.deliveries.models import Delivery
 from apps.payments.models import Payment
 from apps.products.models import Product
 from apps.accounts.models import StaffMember, StaffAttendance, StaffPayout
+
+
+KOLKATA_TZ = zoneinfo.ZoneInfo("Asia/Kolkata")
+
+
+def ist_datetime_range(start_date, end_date=None):
+    """Returns aware (start_dt, end_dt) in Asia/Kolkata covering full inclusive business days."""
+    if end_date is None:
+        end_date = start_date
+    dt_start = datetime.datetime.combine(start_date, datetime.time.min).replace(tzinfo=KOLKATA_TZ)
+    dt_end = datetime.datetime.combine(end_date, datetime.time.max).replace(tzinfo=KOLKATA_TZ)
+    return dt_start, dt_end
 
 
 def resolve_date_range(request):
@@ -102,10 +115,10 @@ class DashboardSummaryView(APIView):
             ).count()
 
             # Collections in date range
+            pay_start, pay_end = ist_datetime_range(start_date, end_date)
             payments_qs = Payment.objects.filter(
                 collected_by=user,
-                received_at__date__gte=start_date,
-                received_at__date__lte=end_date,
+                received_at__range=(pay_start, pay_end),
                 status=Payment.Status.COMPLETED
             )
             cash_collected = payments_qs.filter(payment_method=Payment.Method.CASH).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
@@ -160,9 +173,9 @@ class DashboardSummaryView(APIView):
         pending_deliveries = deliveries_qs.filter(status__in=[Delivery.Status.ASSIGNED, Delivery.Status.IN_TRANSIT]).count()
 
         # Collections
+        pay_start, pay_end = ist_datetime_range(start_date, end_date)
         payments_qs = Payment.objects.filter(
-            received_at__date__gte=start_date,
-            received_at__date__lte=end_date,
+            received_at__range=(pay_start, pay_end),
             status=Payment.Status.COMPLETED,
         )
         cash_collected = payments_qs.filter(payment_method=Payment.Method.CASH).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
@@ -181,8 +194,9 @@ class DashboardSummaryView(APIView):
         # Cumulative Net Collection calculations from database records:
         # 1. Last Day: Cumulative net collection from all previous days up to (start_date - 1 day)
         last_day = start_date - datetime.timedelta(days=1)
+        _, last_day_end = ist_datetime_range(last_day)
         prev_payments = Payment.objects.filter(
-            received_at__date__lte=last_day,
+            received_at__lte=last_day_end,
             status=Payment.Status.COMPLETED,
         )
         prev_cash = prev_payments.filter(payment_method=Payment.Method.CASH).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
@@ -192,8 +206,9 @@ class DashboardSummaryView(APIView):
         last_day_net_collection = prev_collected - prev_expenses
 
         # 2. Total Net Collection: Cumulative net collection up to end_date (Previous Days' Total + Selected Date Net)
+        _, cum_end = ist_datetime_range(end_date)
         cum_payments = Payment.objects.filter(
-            received_at__date__lte=end_date,
+            received_at__lte=cum_end,
             status=Payment.Status.COMPLETED,
         )
         cum_cash = cum_payments.filter(payment_method=Payment.Method.CASH).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
@@ -1033,7 +1048,10 @@ class DailyClosingView(APIView):
         total_sales = active_orders.aggregate(total=Sum("total_amount"))["total"] or Decimal("0.00")
         total_shop_expense = active_orders.aggregate(total=Sum("shop_expense"))["total"] or Decimal("0.00")
 
-        payments_qs = Payment.objects.filter(received_at__date=target_date, status=Payment.Status.COMPLETED)
+        payments_qs = Payment.objects.filter(
+            received_at__range=ist_datetime_range(target_date),
+            status=Payment.Status.COMPLETED,
+        )
         cash_collected = payments_qs.filter(payment_method=Payment.Method.CASH).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
         upi_collected = payments_qs.filter(payment_method=Payment.Method.GPAY_UPI).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
         total_collected = cash_collected + upi_collected
@@ -1057,7 +1075,7 @@ class DailyClosingView(APIView):
         # Credit generated
         credit_generated = CreditTransaction.objects.filter(
             transaction_type=CreditTransaction.TransactionType.CREDIT_SALE,
-            created_at__date=target_date,
+            created_at__range=ist_datetime_range(target_date),
         ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
 
         deliveries_qs = Delivery.objects.filter(order__order_date=target_date)
@@ -1169,7 +1187,10 @@ class DailyClosingView(APIView):
         total_orders = orders_qs.count()
         total_sales = orders_qs.exclude(status=Order.Status.CANCELLED).aggregate(total=Sum("total_amount"))["total"] or Decimal("0.00")
 
-        payments_qs = Payment.objects.filter(received_at__date=target_date, status=Payment.Status.COMPLETED)
+        payments_qs = Payment.objects.filter(
+            received_at__range=ist_datetime_range(target_date),
+            status=Payment.Status.COMPLETED,
+        )
         cash_collected = payments_qs.filter(payment_method=Payment.Method.CASH).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
         upi_collected = payments_qs.filter(payment_method=Payment.Method.GPAY_UPI).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
         total_collected = cash_collected + upi_collected
@@ -1189,7 +1210,7 @@ class DailyClosingView(APIView):
 
         credit_generated = CreditTransaction.objects.filter(
             transaction_type=CreditTransaction.TransactionType.CREDIT_SALE,
-            created_at__date=target_date,
+            created_at__range=ist_datetime_range(target_date),
         ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
 
         closing, _ = DailyClosing.objects.update_or_create(

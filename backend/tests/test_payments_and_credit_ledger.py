@@ -514,3 +514,12 @@ class PaymentAndCreditLedgerTests(APITestCase):
         self.assertEqual(len(fixed), 1)
         self.shop.refresh_from_db()
         self.assertEqual(self.shop.current_balance, Decimal("-8.00"))
+
+        # Customer summary MUST return matching outstanding_balance alongside current_balance
+        summary_res = self.client.get(f"/api/v1/customers/{self.shop.id}/summary/").data
+        self.assertEqual(Decimal(summary_res["current_balance"]), Decimal("-8.00"))
+        self.assertEqual(Decimal(summary_res["outstanding_balance"]), Decimal("-8.00"))
+
+        # Payment daily_summary MUST respect IST business date boundaries
+        daily_sum = self.client.get("/api/v1/payments/daily_summary/?date=2026-12-26").data
+        self.assertEqual(Decimal(daily_sum["upi_total"]), Decimal("2000.00"))

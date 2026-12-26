@@ -5,7 +5,7 @@ import {
   BusinessDocument,
   BusinessDocumentType,
 } from '../../services/businessDocumentService';
-import { formatDate } from '../../utils/formatters';
+import { formatDate, getLocalDateString } from '../../utils/formatters';
 import {
   ShieldCheck,
   UploadCloud,
@@ -155,7 +155,7 @@ export const BusinessDocumentsPage: React.FC = () => {
 
   /* ── Stats ── */
   const stats = useMemo(() => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateString();
     const totalStorage = documents.reduce((s, d) => s + (d.file_size || 0), 0);
     const expired = documents.filter(d => d.expiry_date && d.expiry_date < today).length;
     const expiringSoon = documents.filter(d => {
@@ -453,7 +453,7 @@ export const BusinessDocumentsPage: React.FC = () => {
         }}>
           {filtered.map(doc => {
             const badge = DOC_TYPES[doc.document_type] || DOC_TYPES.OTHER;
-            const today = new Date().toISOString().split('T')[0];
+            const today = getLocalDateString();
             const isExpired = !!(doc.expiry_date && doc.expiry_date < today);
             const isExpiringSoon = !isExpired && !!doc.expiry_date &&
               (new Date(doc.expiry_date).getTime() - Date.now() <= 30 * 24 * 3600 * 1000);

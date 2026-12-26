@@ -282,6 +282,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
             "total_sales": total_sales,
             "total_paid": total_paid,
             "current_balance": customer.current_balance,
+            "outstanding_balance": customer.current_balance,
             "credit_limit": customer.credit_limit,
             "is_credit_exceeded": customer.is_credit_exceeded,
             "last_order": last_order,

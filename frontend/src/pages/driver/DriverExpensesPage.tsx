@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { expenseService } from '../../services/expenseService';
 import { DriverExpense, DriverExpenseCategory, DriverExpenseSummary } from '../../types';
-import { formatCurrency, formatDate } from '../../utils/formatters';
+import { formatCurrency, formatDate, getLocalDateString } from '../../utils/formatters';
 import { Plus, Wallet, Fuel, Utensils, ParkingCircle, Landmark, Wrench, FileText, Trash2, X, AlertCircle } from 'lucide-react';
 
 const CATEGORIES: { label: string; value: DriverExpenseCategory; icon: React.FC<{ size?: number }> }[] = [
@@ -23,7 +23,7 @@ export const DriverExpensesPage: React.FC = () => {
   const [category, setCategory] = useState<DriverExpenseCategory>('PETROL');
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'GPAY_UPI'>('CASH');
   const [amount, setAmount] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(getLocalDateString());
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -13,7 +13,7 @@ import {
   StaffPayoutType,
   StaffPaymentMethod,
 } from '../../types';
-import { formatCurrency, formatDate } from '../../utils/formatters';
+import { formatCurrency, formatDate, getLocalDateString } from '../../utils/formatters';
 import {
   Users,
   Plus,
@@ -108,7 +108,7 @@ export const StaffUsersPage: React.FC<StaffUsersPageProps> = ({ defaultTab }) =>
   const [staffFullName, setStaffFullName] = useState('');
   const [staffPhone, setStaffPhone] = useState('');
   const [staffDesignation, setStaffDesignation] = useState('Share Member');
-  const [staffJoinedDate, setStaffJoinedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [staffJoinedDate, setStaffJoinedDate] = useState(getLocalDateString());
   const [staffWageType, setStaffWageType] = useState<'DEFAULT_SLAB' | 'CUSTOM'>('DEFAULT_SLAB');
   const [staffCustomWage, setStaffCustomWage] = useState('');
   const [staffNotes, setStaffNotes] = useState('');
@@ -119,7 +119,7 @@ export const StaffUsersPage: React.FC<StaffUsersPageProps> = ({ defaultTab }) =>
   const [staffError, setStaffError] = useState<string | null>(null);
 
   // Attendance State
-  const [attendanceDate, setAttendanceDate] = useState(new Date().toISOString().split('T')[0]);
+  const [attendanceDate, setAttendanceDate] = useState(getLocalDateString());
   const [attendanceFilterRole, setAttendanceFilterRole] = useState<'ALL' | 'MEMBERS' | 'DRIVERS'>('ALL');
   const [attendanceSearch, setAttendanceSearch] = useState('');
   const [dailySheet, setDailySheet] = useState<DailySheetItem[]>([]);
@@ -138,7 +138,7 @@ export const StaffUsersPage: React.FC<StaffUsersPageProps> = ({ defaultTab }) =>
   const [payoutSplitMode, setPayoutSplitMode] = useState(false);
   const [payoutType, setPayoutType] = useState<StaffPayoutType>('SALARY');
   const [payoutMethod, setPayoutMethod] = useState<StaffPaymentMethod>('CASH');
-  const [payoutDate, setPayoutDate] = useState(new Date().toISOString().split('T')[0]);
+  const [payoutDate, setPayoutDate] = useState(getLocalDateString());
   const [payoutRef, setPayoutRef] = useState('');
   const [payoutNotes, setPayoutNotes] = useState('');
   const [payoutSubmitting, setPayoutSubmitting] = useState(false);
@@ -273,7 +273,7 @@ export const StaffUsersPage: React.FC<StaffUsersPageProps> = ({ defaultTab }) =>
     setStaffPhone('');
     setStaffRoleType('MEMBER');
     setStaffDesignation('Share Member');
-    setStaffJoinedDate(new Date().toISOString().split('T')[0]);
+    setStaffJoinedDate(getLocalDateString());
     setStaffWageType('CUSTOM');
     setStaffCustomWage('');
     setStaffNotes('');
@@ -291,7 +291,7 @@ export const StaffUsersPage: React.FC<StaffUsersPageProps> = ({ defaultTab }) =>
     const rType = staff.role_type || (staff.designation.toLowerCase().includes('driver') ? 'STAFF' : 'MEMBER');
     setStaffRoleType(rType);
     setStaffDesignation(staff.designation || (rType === 'STAFF' ? 'Staff Driver' : 'Share Member'));
-    setStaffJoinedDate(staff.joined_date || new Date().toISOString().split('T')[0]);
+    setStaffJoinedDate(staff.joined_date || getLocalDateString());
     setStaffWageType(rType === 'MEMBER' ? 'CUSTOM' : staff.wage_type || 'DEFAULT_SLAB');
     setStaffCustomWage(staff.custom_daily_wage || '');
     setStaffNotes(staff.notes || '');
@@ -440,7 +440,7 @@ export const StaffUsersPage: React.FC<StaffUsersPageProps> = ({ defaultTab }) =>
     setEditingStaff(null);
     setStaffFullName('');
     setStaffPhone('');
-    setStaffJoinedDate(new Date().toISOString().split('T')[0]);
+    setStaffJoinedDate(getLocalDateString());
     setStaffNotes('');
     setStaffSelectedUser('');
     setHasLoginAccountToggle(false);
@@ -485,9 +485,10 @@ export const StaffUsersPage: React.FC<StaffUsersPageProps> = ({ defaultTab }) =>
   };
 
   const handleShiftDate = (days: number) => {
-    const d = new Date(attendanceDate);
+    const [y, m, day] = attendanceDate.split('-').map(Number);
+    const d = new Date(y, m - 1, day);
     d.setDate(d.getDate() + days);
-    setAttendanceDate(d.toISOString().split('T')[0]);
+    setAttendanceDate(getLocalDateString(d));
   };
 
   // ─── Payout Handlers ───────────────────────────────────────────────────────
@@ -499,7 +500,7 @@ export const StaffUsersPage: React.FC<StaffUsersPageProps> = ({ defaultTab }) =>
     setPayoutSplitMode(false);
     setPayoutType('SALARY');
     setPayoutMethod('CASH');
-    setPayoutDate(new Date().toISOString().split('T')[0]);
+    setPayoutDate(getLocalDateString());
     setPayoutRef('');
     setPayoutNotes('');
     setPayoutError(null);
@@ -1246,7 +1247,7 @@ export const StaffUsersPage: React.FC<StaffUsersPageProps> = ({ defaultTab }) =>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => setAttendanceDate(new Date().toISOString().split('T')[0])}
+                  onClick={() => setAttendanceDate(getLocalDateString())}
                   style={{ padding: '2px 8px', height: 26, fontSize: '0.72rem', fontWeight: 700 }}
                 >
                   Today

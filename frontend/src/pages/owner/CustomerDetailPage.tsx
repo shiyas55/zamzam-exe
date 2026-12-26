@@ -6,7 +6,7 @@ import { orderService } from '../../services/orderService';
 import { paymentService } from '../../services/paymentService';
 import { customerDocumentService } from '../../services/customerDocumentService';
 import { CustomerDetailSummary, CustomerPricingOverviewItem, Order, Payment, Route, CustomerDocument } from '../../types';
-import { formatCurrency, formatDate } from '../../utils/formatters';
+import { formatCurrency, formatDate, getLocalDateString } from '../../utils/formatters';
 import { 
   ArrowLeft, Store, Phone, MapPin, Tag, ShoppingBag, 
   CreditCard, Truck, Plus, Edit2, CheckCircle, AlertTriangle, X,
@@ -1081,7 +1081,7 @@ export const CustomerDetailPage: React.FC = () => {
               {customerDocuments.map((doc) => {
                 const isImg = doc.mime_type?.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif)$/i.test(doc.file_name);
                 const isPdf = doc.mime_type === 'application/pdf' || /\.pdf$/i.test(doc.file_name);
-                const todayStr = new Date().toISOString().split('T')[0];
+                const todayStr = getLocalDateString();
                 const isExpired = doc.expiry_date && doc.expiry_date < todayStr;
 
                 return (

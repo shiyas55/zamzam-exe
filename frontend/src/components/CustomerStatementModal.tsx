@@ -121,7 +121,9 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
   const storeEmail = settings?.email || 'info@zamzamfoods.com';
   const storeUpi = settings?.upi_id || '';
 
-  const rawBalance = Number(summary?.outstanding_balance ?? customer.current_balance ?? 0);
+  const rawBalance = Number(
+    summary?.outstanding_balance ?? (summary as any)?.current_balance ?? customer.current_balance ?? 0
+  );
   const balance = isNaN(rawBalance) ? 0 : rawBalance;
   const rawCreditLimit = Number(customer.credit_limit || 0);
   const creditLimit = isNaN(rawCreditLimit) ? 0 : rawCreditLimit;

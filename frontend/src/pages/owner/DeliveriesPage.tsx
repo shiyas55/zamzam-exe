@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { deliveryService } from '../../services/deliveryService';
 import { routeService } from '../../services/routeService';
 import { Delivery, Route, Driver } from '../../types';
-import { formatCurrency, formatDateTime } from '../../utils/formatters';
+import { formatCurrency, formatDateTime, getLocalDateString } from '../../utils/formatters';
 import {
   Send,
   CheckCircle2,
@@ -59,7 +59,7 @@ export const DeliveriesPage: React.FC = () => {
     try {
       setLoading(true);
       setError(null);
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = getLocalDateString();
       const [delList, routeList, driverList] = await Promise.all([
         deliveryService.getDeliveries({
           route: selectedRoute || undefined,

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { getLocalDateString } from '../utils/formatters';
 import {
   FileSpreadsheet,
   FileText,
@@ -477,14 +478,14 @@ export const NotepadSheetModal: React.FC<{
     };
   }, [notes, salesRows, expenseRows, salesTitle, expenseTitle]);
 
-  if (!isOpen) return null;
-
-  const currentNote = notes.find((n) => n.id === activeNoteId) || notes[0];
-
   // --- TEMPLATE & SIMPLIFIED UI STATE ---
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
   const [templateFilter, setTemplateFilter] = useState<'ALL' | 'SALES' | 'EXPENSE' | 'NOTES'>('ALL');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  if (!isOpen) return null;
+
+  const currentNote = notes.find((n) => n.id === activeNoteId) || notes[0];
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -880,7 +881,7 @@ export const NotepadSheetModal: React.FC<{
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `${sheetTitle.replace(/[^a-zA-Z0-9]/g, '_')}_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute('download', `${sheetTitle.replace(/[^a-zA-Z0-9]/g, '_')}_${getLocalDateString()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

@@ -172,15 +172,22 @@ class PaymentViewSet(viewsets.ModelViewSet):
         Calculates today's cash vs UPI collections.
         Filtered by driver if caller is a driver; system-wide if manager/owner.
         """
-        today = timezone.localdate()
+        import zoneinfo
+        kolkata_tz = zoneinfo.ZoneInfo("Asia/Kolkata")
+        today = timezone.now().astimezone(kolkata_tz).date()
         date_str = request.query_params.get("date")
         if date_str:
             try:
-                today = timezone.datetime.strptime(date_str, "%Y-%m-%d").date()
+                today = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
             except ValueError:
                 pass
 
-        qs = self.get_queryset().filter(received_at__date=today, status=Payment.Status.COMPLETED)
+        day_start = datetime.datetime.combine(today, datetime.time.min).replace(tzinfo=kolkata_tz)
+        day_end = datetime.datetime.combine(today, datetime.time.max).replace(tzinfo=kolkata_tz)
+        qs = self.get_queryset().filter(
+            received_at__range=(day_start, day_end),
+            status=Payment.Status.COMPLETED,
+        )
 
         cash_total = qs.filter(payment_method=Payment.Method.CASH).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
         upi_total = qs.filter(payment_method=Payment.Method.GPAY_UPI).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")

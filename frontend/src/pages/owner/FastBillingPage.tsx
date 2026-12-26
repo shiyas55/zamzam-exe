@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { printHtmlDocument } from '../../utils/printHtml';
 import { useSettings } from '../../context/SettingsContext';
+import { getLocalDateString } from '../../utils/formatters';
 import { useQrCodeDataUrl } from '../../utils/qrCode';
 import {
   nativeDbService,
@@ -54,7 +55,7 @@ export const FastBillingPage: React.FC = () => {
 
   // Bill Form State
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
-  const [billDate, setBillDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [billDate, setBillDate] = useState<string>(() => getLocalDateString());
   const [billNumber, setBillNumber] = useState<string>('');
   const [previousDue, setPreviousDue] = useState<number>(0);
   const [rows, setRows] = useState<ProductRow[]>([]);
