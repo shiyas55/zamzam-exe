@@ -27,11 +27,19 @@ class RouteSerializer(serializers.ModelSerializer):
 
     @extend_schema_field(OpenApiTypes.INT)
     def get_customer_count(self, obj):
+        counts_map = self.context.get("_route_customer_counts") if self.context else None
+        if counts_map is not None:
+            return counts_map.get(str(obj.id), 0)
+        if hasattr(obj, "annotated_customer_count"):
+            return obj.annotated_customer_count
         return obj.customers.filter(is_active=True).count()
 
     @extend_schema_field(OpenApiTypes.STR)
     def get_active_driver_name(self, obj):
-        driver = obj.drivers.filter(is_active=True).first()
+        drivers_map = self.context.get("_route_driver_names") if self.context else None
+        if drivers_map is not None:
+            return drivers_map.get(str(obj.id))
+        driver = obj.drivers.filter(is_active=True).select_related("user").first()
         if driver and driver.user:
             return driver.user.get_full_name() or driver.user.username
         return None

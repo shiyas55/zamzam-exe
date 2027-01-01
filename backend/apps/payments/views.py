@@ -137,6 +137,22 @@ class PaymentViewSet(viewsets.ModelViewSet):
 
         return Payment.objects.none()
 
+    def list(self, request, *args, **kwargs):
+        from apps.customers.serializers import build_customer_route_serializer_context
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        items = list(page) if page is not None else list(queryset)
+        cust_ids = list({p.customer_id for p in items if p.customer_id})
+        ctx = build_customer_route_serializer_context(
+            self.get_serializer_context(),
+            customer_ids=cust_ids,
+            include_customer_extras=True,
+        )
+        serializer = self.get_serializer(items, many=True, context=ctx)
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)
+
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)

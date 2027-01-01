@@ -136,9 +136,21 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
     if not cust_ids:
         return {}
 
-    txs_qs = (
+    tx_rows = (
         CreditTransaction.objects.filter(customer_id__in=cust_ids)
-        .select_related("reference_order", "reference_payment")
+        .values_list(
+            "customer_id",
+            "transaction_type",
+            "amount",
+            "created_at",
+            "notes",
+            "reference_order_id",
+            "reference_order__status",
+            "reference_order__order_date",
+            "reference_payment_id",
+            "reference_payment__received_at",
+            "balance_after",
+        )
         .order_by("created_at", "id")
     )
 
@@ -148,24 +160,34 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
     has_any_tx = {cid: False for cid in cust_ids}
     linked_payment_ids = set()
     first_order_date = {}
-    first_sale_tx = {}
+    first_sale_implicit = {}
 
-    for tx in txs_qs:
-        cid = tx.customer_id
+    for (
+        cid,
+        tt,
+        raw_amt,
+        created_at,
+        notes,
+        ref_order_id,
+        ref_order_status,
+        ref_order_date,
+        ref_payment_id,
+        ref_payment_received_at,
+        balance_after,
+    ) in tx_rows:
         has_any_tx[cid] = True
-        if tx.reference_payment_id:
-            linked_payment_ids.add(tx.reference_payment_id)
-        amt = Decimal(str(tx.amount or "0.00")).quantize(Decimal("0.01"))
+        if ref_payment_id:
+            linked_payment_ids.add(ref_payment_id)
+        amt = Decimal(str(raw_amt or "0.00")).quantize(Decimal("0.01"))
         all_tx_sums[cid] += amt
-        ist_date = tx.created_at.astimezone(kolkata_tz).date()
-        tt = tx.transaction_type
+        ist_date = created_at.astimezone(kolkata_tz).date()
 
         if tt == CreditTransaction.TransactionType.OPENING_BALANCE:
             has_pre_order_opening[cid] = True
             if ist_date <= target_date:
                 totals_before[cid] += amt
-        elif tt == CreditTransaction.TransactionType.ADJUSTMENT and tx.reference_order_id is None:
-            notes_l = (tx.notes or "").lower()
+        elif tt == CreditTransaction.TransactionType.ADJUSTMENT and ref_order_id is None:
+            notes_l = (notes or "").lower()
             if "set to" in notes_l:
                 has_pre_order_opening[cid] = True
                 if ist_date <= target_date:
@@ -174,14 +196,14 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
                 if ist_date < target_date:
                     totals_before[cid] += amt
         elif tt == CreditTransaction.TransactionType.CREDIT_SALE:
-            order = tx.reference_order
-            if order is not None:
-                if order.status == Order.Status.CANCELLED:
+            if ref_order_id is not None and ref_order_date is not None:
+                if ref_order_status == Order.Status.CANCELLED:
                     continue
-                if cid not in first_order_date or order.order_date < first_order_date[cid]:
-                    first_order_date[cid] = order.order_date
-                    first_sale_tx[cid] = tx
-                if order.order_date < target_date:
+                if cid not in first_order_date or ref_order_date < first_order_date[cid]:
+                    first_order_date[cid] = ref_order_date
+                    if balance_after is not None:
+                        first_sale_implicit[cid] = (Decimal(str(balance_after)) - amt).quantize(Decimal("0.01"))
+                if ref_order_date < target_date:
                     totals_before[cid] += amt
             else:
                 if ist_date < target_date:
@@ -190,8 +212,11 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
             CreditTransaction.TransactionType.CASH_PAYMENT,
             CreditTransaction.TransactionType.GPAY_PAYMENT,
         ):
-            pay = tx.reference_payment
-            eff_d = pay.received_at.astimezone(kolkata_tz).date() if pay is not None else ist_date
+            eff_d = (
+                ref_payment_received_at.astimezone(kolkata_tz).date()
+                if ref_payment_received_at is not None
+                else ist_date
+            )
             if eff_d < target_date:
                 totals_before[cid] += amt
         else:
@@ -206,13 +231,12 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
             status=Payment.Status.COMPLETED,
         )
         .exclude(id__in=linked_payment_ids)
-        .only("id", "customer_id", "amount", "received_at")
+        .values_list("customer_id", "amount", "received_at")
     )
-    for pay in orphan_payments:
-        cid = pay.customer_id
-        amt = Decimal(str(pay.amount or "0.00")).quantize(Decimal("0.01"))
+    for cid, raw_amt, received_at in orphan_payments:
+        amt = Decimal(str(raw_amt or "0.00")).quantize(Decimal("0.01"))
         all_tx_sums[cid] -= amt
-        if pay.received_at.astimezone(kolkata_tz).date() < target_date:
+        if received_at.astimezone(kolkata_tz).date() < target_date:
             totals_before[cid] -= amt
 
     results = {}
@@ -225,12 +249,9 @@ def get_customers_opening_balances_for_date(target_date, customer_ids=None):
 
         opening = totals_before[cid]
         # Support legacy/test cases where customer.current_balance was seeded directly without an OPENING_BALANCE tx
-        if not has_pre_order_opening[cid] and cid in first_sale_tx and target_date >= first_order_date[cid]:
-            fs = first_sale_tx[cid]
-            implicit_init = None
-            if fs.balance_after is not None:
-                implicit_init = Decimal(str(fs.balance_before)).quantize(Decimal("0.01"))
-            if implicit_init and implicit_init != Decimal("0.00") and (all_tx_sums[cid] + implicit_init) == cur_bal:
+        if not has_pre_order_opening[cid] and cid in first_sale_implicit and target_date >= first_order_date[cid]:
+            implicit_init = first_sale_implicit[cid]
+            if implicit_init != Decimal("0.00") and (all_tx_sums[cid] + implicit_init) == cur_bal:
                 opening += implicit_init
         results[str(cid)] = str(opening.quantize(Decimal("0.01")))
 

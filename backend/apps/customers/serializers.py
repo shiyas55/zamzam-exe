@@ -6,10 +6,84 @@ from .models import Customer, CustomerProductPrice, CustomerDocument
 from apps.routes.serializers import RouteSerializer
 from apps.products.models import Product
 
+
+def build_customer_route_serializer_context(base_context, customer_ids=None, include_customer_extras=True):
+    """
+    Populates request-level lookup maps into serializer context so nested
+    CustomerSerializer and RouteSerializer fields serialize in O(1) SQL queries
+    instead of triggering per-row N+1 queries on list endpoints.
+    """
+    from django.db.models import Count, Q
+    from django.utils import timezone
+    from apps.routes.models import Driver
+    from apps.orders.models import Order
+
+    ctx = dict(base_context or {})
+
+    # 1. Active driver per route
+    if "_route_driver_names" not in ctx:
+        driver_map = {}
+        for drv in Driver.objects.filter(is_active=True, assigned_route__isnull=False).select_related("user").order_by("id"):
+            rid = str(drv.assigned_route_id)
+            if rid not in driver_map and drv.user:
+                driver_map[rid] = drv.user.get_full_name() or drv.user.username
+        ctx["_route_driver_names"] = driver_map
+
+    # 2. Active customer count per route
+    if "_route_customer_counts" not in ctx:
+        ctx["_route_customer_counts"] = {
+            str(row["route_id"]): row["cnt"]
+            for row in Customer.objects.filter(is_active=True, route__isnull=False)
+            .values("route_id")
+            .annotate(cnt=Count("id"))
+        }
+
+    # 3. Document count per customer
+    if "_customer_docs_count_map" not in ctx:
+        docs_qs = CustomerDocument.objects.all()
+        if customer_ids is not None:
+            docs_qs = docs_qs.filter(customer_id__in=customer_ids)
+        ctx["_customer_docs_count_map"] = {
+            str(row["customer_id"]): row["cnt"]
+            for row in docs_qs.values("customer_id").annotate(cnt=Count("id"))
+        }
+
+    if include_customer_extras and customer_ids is not None:
+        # 4. Active customer custom prices
+        if "_customer_custom_prices_map" not in ctx:
+            today = timezone.localdate()
+            prices_map = {}
+            cp_qs = (
+                CustomerProductPrice.objects.filter(
+                    customer_id__in=customer_ids,
+                    is_active=True,
+                    effective_from__lte=today,
+                )
+                .filter(Q(effective_to__isnull=True) | Q(effective_to__gte=today))
+                .order_by("effective_from", "created_at")
+                .values_list("customer_id", "product_id", "price")
+            )
+            for cid, pid, price in cp_qs:
+                if price and Decimal(str(price)) > Decimal("0.00"):
+                    prices_map.setdefault(str(cid), {})[str(pid)] = str(price)
+            ctx["_customer_custom_prices_map"] = prices_map
+
+        # 5. Has non-cancelled orders per customer
+        if "_customer_has_orders_set" not in ctx:
+            ctx["_customer_has_orders_set"] = {
+                str(cid)
+                for cid in Order.objects.filter(customer_id__in=customer_ids)
+                .exclude(status=Order.Status.CANCELLED)
+                .values_list("customer_id", flat=True)
+                .distinct()
+            }
+
+    return ctx
+
+
 class CustomerProductPriceInputSerializer(serializers.Serializer):
     product_id = serializers.UUIDField()
     price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.00"))
-
 
 class CustomerSerializer(serializers.ModelSerializer):
     route_details = RouteSerializer(source="route", read_only=True)
@@ -18,7 +92,7 @@ class CustomerSerializer(serializers.ModelSerializer):
     opening_balance = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, write_only=True)
     product_prices = CustomerProductPriceInputSerializer(many=True, required=False, write_only=True)
     custom_prices = serializers.SerializerMethodField(read_only=True)
-    documents_count = serializers.IntegerField(source="documents.count", read_only=True)
+    documents_count = serializers.SerializerMethodField(read_only=True)
     has_orders = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
@@ -48,13 +122,27 @@ class CustomerSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "current_balance", "is_credit_exceeded", "custom_prices", "documents_count", "has_orders", "created_at", "updated_at"]
 
+    def get_documents_count(self, obj) -> int:
+        docs_map = self.context.get("_customer_docs_count_map") if self.context else None
+        if docs_map is not None:
+            return docs_map.get(str(obj.id), 0)
+        if hasattr(obj, "annotated_documents_count"):
+            return obj.annotated_documents_count
+        return obj.documents.count()
+
     def get_has_orders(self, obj) -> bool:
+        has_orders_set = self.context.get("_customer_has_orders_set") if self.context else None
+        if has_orders_set is not None:
+            return str(obj.id) in has_orders_set
         if hasattr(obj, "has_existing_orders"):
             return bool(obj.has_existing_orders)
         return obj.orders.exclude(status="CANCELLED").exists()
 
     @extend_schema_field(OpenApiTypes.OBJECT)
     def get_custom_prices(self, obj):
+        prices_map = self.context.get("_customer_custom_prices_map") if self.context else None
+        if prices_map is not None:
+            return prices_map.get(str(obj.id), {})
         prices = {}
         if hasattr(obj, "prefetched_custom_prices"):
             items = obj.prefetched_custom_prices

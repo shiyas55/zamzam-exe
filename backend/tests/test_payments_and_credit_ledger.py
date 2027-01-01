@@ -523,3 +523,12 @@ class PaymentAndCreditLedgerTests(APITestCase):
         # Payment daily_summary MUST respect IST business date boundaries
         daily_sum = self.client.get("/api/v1/payments/daily_summary/?date=2026-12-26").data
         self.assertEqual(Decimal(daily_sum["upi_total"]), Decimal("2000.00"))
+
+        # List endpoints with batch serializer context and skip_balances MUST succeed consistently
+        pay_list = self.client.get("/api/v1/payments/?date=2026-12-26&status=COMPLETED&all=true").data
+        pay_items = pay_list.get("results", pay_list) if isinstance(pay_list, dict) else pay_list
+        self.assertGreaterEqual(len(pay_items), 1)
+        ord_fast = self.client.get("/api/v1/orders/?date=2026-12-26&skip_balances=true&all=true").data
+        ord_items = ord_fast.get("results", ord_fast) if isinstance(ord_fast, dict) else ord_fast
+        self.assertEqual(len(ord_items), 1)
+        self.assertEqual(ord_items[0]["previous_balance"], "0.00")

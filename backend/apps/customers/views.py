@@ -76,6 +76,21 @@ class CustomerViewSet(viewsets.ModelViewSet):
 
         return queryset.order_by("route__name", "name")
 
+    def list(self, request, *args, **kwargs):
+        from .serializers import build_customer_route_serializer_context
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        items = list(page) if page is not None else list(queryset)
+        ctx = build_customer_route_serializer_context(
+            self.get_serializer_context(),
+            customer_ids=[c.id for c in items],
+            include_customer_extras=False,
+        )
+        serializer = self.get_serializer(items, many=True, context=ctx)
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)
+
     def destroy(self, request, *args, **kwargs):
         from django.db.models import ProtectedError
         instance = self.get_object()

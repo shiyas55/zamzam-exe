@@ -128,6 +128,8 @@ class OrderSerializer(serializers.ModelSerializer):
     @extend_schema_field(OpenApiTypes.STR)
     def get_previous_balance(self, obj):
         try:
+            if self.context and self.context.get("_skip_opening_balances"):
+                return "0.00"
             # 1. Request-level batch cache populated by OrderViewSet (authoritative opening balance for order_date)
             ctx_cache = self.context.get("_opening_balances_cache") if self.context else None
             c_key = f"{obj.order_date}_{obj.customer_id}"
@@ -172,6 +174,11 @@ class OrderSerializer(serializers.ModelSerializer):
         return "0.00"
 
     def _completed_payments_for_order(self, obj):
+        cached = getattr(obj, "_cached_completed_payments", None)
+        if cached is not None:
+            return cached
+
+        result = []
         try:
             has_prefetched = hasattr(obj, "_prefetched_objects_cache") and "payments" in obj._prefetched_objects_cache
             if has_prefetched:
@@ -180,21 +187,31 @@ class OrderSerializer(serializers.ModelSerializer):
                 from apps.payments.models import Payment
                 linked = list(Payment.objects.filter(order=obj, status="COMPLETED"))
             if linked:
-                return linked
-            # Fallback: include unlinked customer payments recorded on the same order date.
-            if obj.customer_id and obj.order_date:
-                from apps.payments.models import Payment
-                return list(
-                    Payment.objects.filter(
-                        customer_id=obj.customer_id,
-                        order__isnull=True,
-                        status="COMPLETED",
-                        received_at__date=obj.order_date,
+                result = linked
+            elif obj.customer_id and obj.order_date:
+                unlinked_cache = self.context.get("_unlinked_payments_cache") if self.context else None
+                if unlinked_cache is not None:
+                    result = unlinked_cache.get((obj.customer_id, obj.order_date), [])
+                else:
+                    import datetime
+                    import zoneinfo
+                    from apps.payments.models import Payment
+                    kolkata_tz = zoneinfo.ZoneInfo("Asia/Kolkata")
+                    day_start = datetime.datetime.combine(obj.order_date, datetime.time.min).replace(tzinfo=kolkata_tz)
+                    day_end = datetime.datetime.combine(obj.order_date, datetime.time.max).replace(tzinfo=kolkata_tz)
+                    result = list(
+                        Payment.objects.filter(
+                            customer_id=obj.customer_id,
+                            order__isnull=True,
+                            status="COMPLETED",
+                            received_at__range=(day_start, day_end),
+                        )
                     )
-                )
         except Exception:
-            pass
-        return []
+            result = []
+
+        obj._cached_completed_payments = result
+        return result
 
     @extend_schema_field(OpenApiTypes.STR)
     def get_paid_amount(self, obj):

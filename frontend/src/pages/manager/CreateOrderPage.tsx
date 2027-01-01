@@ -149,6 +149,7 @@ export const CreateOrderPage: React.FC = () => {
     return `${year}-${month}-${day}`;
   });
   const activeDateRef = useRef<string>(orderDate);
+  const loadRequestIdRef = useRef<number>(0);
 
   // Day Opening & Closing Status for current date
   const [dayStatus, setDayStatus] = useState<{ is_opened: boolean; is_closed: boolean; opening_cash?: string } | null>(null);
@@ -618,6 +619,7 @@ export const CreateOrderPage: React.FC = () => {
         setRows([]);
         return;
       }
+      const requestId = ++loadRequestIdRef.current;
       if (!isBackground) {
         setOrdersLoading(true);
       }
@@ -633,11 +635,15 @@ export const CreateOrderPage: React.FC = () => {
               prefetchedData.historicalBalances,
             ]
           : await Promise.all([
-              orderService.getOrders({ date: targetDate }),
+              orderService.getOrders({ date: targetDate, skip_balances: 'true' }),
               paymentService.getPayments({ date: targetDate, status: 'COMPLETED' }),
               reportService.getDailyClosing(targetDate).catch(() => null),
               customerService.getBalancesForDate(targetDate).catch(() => ({} as Record<string, string>)),
             ]);
+
+        if (requestId !== loadRequestIdRef.current) {
+          return;
+        }
 
         if (historicalBalances) {
           setOpeningBalances(historicalBalances);
@@ -749,6 +755,10 @@ export const CreateOrderPage: React.FC = () => {
             initialRowBalance = '0.00';
           }
 
+          const cashVal = cAmt !== undefined && cAmt > 0 ? cAmt.toFixed(2) : '';
+          const gpayVal = gAmt !== undefined && gAmt > 0 ? gAmt.toFixed(2) : '';
+          const hasPayment = (cAmt !== undefined && cAmt > 0) || (gAmt !== undefined && gAmt > 0);
+
           return {
             rowId: `shop_${cust.id}`,
             customerId: cust.id,
@@ -762,10 +772,10 @@ export const CreateOrderPage: React.FC = () => {
             kubbusQty: kQty,
             romaliQty: rQty,
             productQuantities,
-            cashAmount: cAmt !== undefined ? cAmt.toFixed(2) : '',
-            gpayAmount: gAmt !== undefined ? gAmt.toFixed(2) : '',
+            cashAmount: cashVal,
+            gpayAmount: gpayVal,
             discountAmount: dAmt !== undefined ? dAmt.toFixed(2) : '',
-            status: isLocked ? 'LOCKED' : (existingOrder ? 'SAVED' : 'IDLE'),
+            status: isLocked ? 'LOCKED' : (existingOrder || hasPayment ? 'SAVED' : 'IDLE'),
             orderId: existingOrder?.id,
             orderNumber: existingOrder?.order_number,
             listOrder: parsedStopNumber,
@@ -791,19 +801,16 @@ export const CreateOrderPage: React.FC = () => {
             if (prevRows.length === 0) return populatedRows;
             const editingMap = new Map<string, OrderRow>();
             prevRows.forEach((r) => {
-              const hasUserInput = Boolean(
-                r.status === 'IDLE' ||
-                r.status === 'SAVING' ||
-                r.status === 'ERROR' ||
-                (r.kubbusQty && r.kubbusQty !== '0') ||
-                (r.romaliQty && r.romaliQty !== '0') ||
-                (r.cashAmount && r.cashAmount !== '0') ||
-                (r.gpayAmount && r.gpayAmount !== '0') ||
-                (r.discountAmount && r.discountAmount !== '0') ||
-                (r.productQuantities && Object.values(r.productQuantities).some((v) => v && v !== '0')) ||
-                (r.customerId && Boolean(draftOrderStorage.getDraft(targetDate, r.customerId)))
+              const isUnsavedStatus = r.status === 'IDLE' || r.status === 'SAVING' || r.status === 'ERROR';
+              const hasEnteredValues = Boolean(
+                (r.kubbusQty && parseInt(r.kubbusQty, 10) > 0) ||
+                (r.romaliQty && parseInt(r.romaliQty, 10) > 0) ||
+                (r.cashAmount && parseFloat(r.cashAmount) > 0) ||
+                (r.gpayAmount && parseFloat(r.gpayAmount) > 0) ||
+                (r.discountAmount && parseFloat(r.discountAmount) > 0) ||
+                (r.productQuantities && Object.values(r.productQuantities).some((v) => v && parseInt(v, 10) > 0))
               );
-              if (hasUserInput && r.customerId) {
+              if (isUnsavedStatus && (hasEnteredValues || Boolean(r.orderId)) && r.customerId) {
                 editingMap.set(r.customerId, r);
               }
             });
@@ -833,9 +840,11 @@ export const CreateOrderPage: React.FC = () => {
           setError(`Failed to load existing orders for date ${targetDate}.`);
         }
       } finally {
-        setOrdersLoading(false);
-        setIsSyncing(false);
-        setLastUpdatedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+        if (requestId === loadRequestIdRef.current) {
+          setOrdersLoading(false);
+          setIsSyncing(false);
+          setLastUpdatedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+        }
       }
     },
     []
@@ -860,7 +869,7 @@ export const CreateOrderPage: React.FC = () => {
           productService.getProducts(),
           routeService.getRoutes(),
           routeService.getDrivers(),
-          orderService.getOrders({ date: orderDate }),
+          orderService.getOrders({ date: orderDate, skip_balances: 'true' }),
           paymentService.getPayments({ date: orderDate, status: 'COMPLETED' }),
           reportService.getDailyClosing(orderDate).catch(() => null),
           customerService.getBalancesForDate(orderDate).catch(() => ({} as Record<string, string>)),
@@ -935,10 +944,29 @@ export const CreateOrderPage: React.FC = () => {
   // When orderDate changes, automatically re-query database for that date!
   const handleDateChange = async (newDate: string) => {
     setOrderDate(newDate);
+    activeDateRef.current = newDate;
     setSuccessBanner(null);
     setUnlockedSelfOrderIds(new Set());
+    // Clear previous date's quantities & payments immediately so stale rows can never submit onto newDate
+    setRows((prev) =>
+      prev.map((r) => ({
+        ...r,
+        kubbusQty: '',
+        romaliQty: '',
+        productQuantities: {},
+        cashAmount: '',
+        gpayAmount: '',
+        discountAmount: '',
+        orderId: undefined,
+        orderNumber: undefined,
+        createdAt: undefined,
+        submittedAt: undefined,
+        status: 'IDLE',
+        errorMessage: undefined,
+      }))
+    );
 
-    // Fast path: If customers are already loaded, IMMEDIATELY load orders for the new date (0ms wait!)
+    // Fast path: If customers are already loaded, IMMEDIATELY load orders for the new date
     if (customers && customers.length > 0) {
       loadOrdersForDate(newDate, customers, drivers, false, true);
     } else {
@@ -1250,7 +1278,18 @@ export const CreateOrderPage: React.FC = () => {
 
     // Apply orders-only filter
     const afterOrderFilter = showOrdersOnly
-      ? filtered.filter((r) => Boolean(r.orderId || r.submittedAt || r.createdAt || r.kubbusQty !== '0' || r.romaliQty !== '0'))
+      ? filtered.filter((r) => {
+          const hasProd = Boolean(
+            (r.kubbusQty && parseInt(r.kubbusQty, 10) > 0) ||
+            (r.romaliQty && parseInt(r.romaliQty, 10) > 0) ||
+            (r.productQuantities && Object.values(r.productQuantities).some((v) => v && parseInt(v, 10) > 0))
+          );
+          const hasPay = Boolean(
+            (r.cashAmount && parseFloat(r.cashAmount) > 0) ||
+            (r.gpayAmount && parseFloat(r.gpayAmount) > 0)
+          );
+          return Boolean(r.orderId || r.status === 'SAVED' || r.status === 'LOCKED' || hasProd || hasPay);
+        })
       : filtered;
 
     // When searching, sort strictly by best match relevance so best candidate is always row 0
@@ -1285,13 +1324,15 @@ export const CreateOrderPage: React.FC = () => {
       return sortByShopRegisteredOldest(a, b);
     };
 
-    // Helper function to check if row has an order entered/saved today
+    // Helper function to check if row has an order/payment entered or saved today
     const hasOrderPlacedToday = (r: OrderRow): boolean => {
       if (r.orderId) return true;
       if (r.status === 'SAVED' || r.status === 'LOCKED') return true;
-      if (r.kubbusQty && r.kubbusQty !== '0') return true;
-      if (r.romaliQty && r.romaliQty !== '0') return true;
-      if (r.productQuantities && Object.values(r.productQuantities).some((v) => v && v !== '0')) return true;
+      if (r.kubbusQty && parseInt(r.kubbusQty, 10) > 0) return true;
+      if (r.romaliQty && parseInt(r.romaliQty, 10) > 0) return true;
+      if (r.cashAmount && parseFloat(r.cashAmount) > 0) return true;
+      if (r.gpayAmount && parseFloat(r.gpayAmount) > 0) return true;
+      if (r.productQuantities && Object.values(r.productQuantities).some((v) => v && parseInt(v, 10) > 0)) return true;
       return false;
     };
 
@@ -3734,7 +3775,7 @@ export const CreateOrderPage: React.FC = () => {
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            disabled={isSubmittingAll || pendingOrdersCount === 0}
+            disabled={isSubmittingAll || ordersLoading || pendingOrdersCount === 0}
             onClick={handleSubmitAllOrders}
             style={{ height: '28px', padding: '0 0.75rem', fontWeight: 800, fontSize: '0.78rem' }}
           >
@@ -6574,7 +6615,7 @@ export const CreateOrderPage: React.FC = () => {
             <button
               type="button"
               onClick={handleSubmitAllOrders}
-              disabled={isSubmittingAll || pendingOrdersCount === 0}
+              disabled={isSubmittingAll || ordersLoading || pendingOrdersCount === 0}
               style={{
                 height: '26px',
                 padding: '0 0.65rem',

@@ -36,7 +36,7 @@ class OrderViewSet(viewsets.ModelViewSet):
         if not user.is_authenticated:
             return Order.objects.none()
 
-        queryset = Order.objects.select_related("customer", "route", "driver", "driver__user", "delivery").prefetch_related("items__product", "credit_ledger_entries", "payments")
+        queryset = Order.objects.select_related("customer", "customer__route", "route", "driver", "driver__user", "delivery").prefetch_related("items__product", "credit_ledger_entries", "payments")
 
         # Query filters for managers/owners
         route_id = self.request.query_params.get("route")
@@ -65,22 +65,60 @@ class OrderViewSet(viewsets.ModelViewSet):
         return Order.objects.none()
 
     def list(self, request, *args, **kwargs):
+        from apps.customers.serializers import build_customer_route_serializer_context
         queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
         items = list(page) if page is not None else list(queryset)
-        ctx = self.get_serializer_context()
-        ctx["_opening_balances_cache"] = self._build_opening_balances_cache(items)
+        cust_ids = list({o.customer_id for o in items if o.customer_id})
+        ctx = build_customer_route_serializer_context(
+            self.get_serializer_context(),
+            customer_ids=cust_ids,
+            include_customer_extras=True,
+        )
+        skip_balances = str(request.query_params.get("skip_balances", "")).lower() in ("1", "true", "yes")
+        if skip_balances:
+            ctx["_skip_opening_balances"] = True
+        else:
+            ctx["_opening_balances_cache"] = self._build_opening_balances_cache(items)
+        ctx["_unlinked_payments_cache"] = self._build_unlinked_payments_cache(items)
         serializer = self.get_serializer(items, many=True, context=ctx)
         if page is not None:
             return self.get_paginated_response(serializer.data)
         return Response(serializer.data)
 
     def retrieve(self, request, *args, **kwargs):
+        from apps.customers.serializers import build_customer_route_serializer_context
         instance = self.get_object()
-        ctx = self.get_serializer_context()
+        ctx = build_customer_route_serializer_context(
+            self.get_serializer_context(),
+            customer_ids=[instance.customer_id] if instance.customer_id else [],
+            include_customer_extras=True,
+        )
         ctx["_opening_balances_cache"] = self._build_opening_balances_cache([instance])
+        ctx["_unlinked_payments_cache"] = self._build_unlinked_payments_cache([instance])
         serializer = self.get_serializer(instance, context=ctx)
         return Response(serializer.data)
+
+    @staticmethod
+    def _build_unlinked_payments_cache(orders):
+        import zoneinfo
+        from collections import defaultdict
+        from apps.payments.models import Payment
+        cust_ids = list({o.customer_id for o in orders if getattr(o, "customer_id", None)})
+        if not cust_ids:
+            return {}
+        kolkata_tz = zoneinfo.ZoneInfo("Asia/Kolkata")
+        cache = defaultdict(list)
+        unlinked_qs = Payment.objects.filter(
+            customer_id__in=cust_ids,
+            order__isnull=True,
+            status=Payment.Status.COMPLETED,
+        )
+        for p in unlinked_qs:
+            if p.received_at:
+                ist_d = p.received_at.astimezone(kolkata_tz).date()
+                cache[(p.customer_id, ist_d)].append(p)
+        return cache
 
     @staticmethod
     def _build_opening_balances_cache(orders):

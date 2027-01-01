@@ -41,6 +41,7 @@ export const orderService = {
     search?: string;
     all?: string;
     page_size?: string;
+    skip_balances?: string;
   }): Promise<Order[]> {
     const queryParams: Record<string, string | undefined> = { all: 'true', page_size: '2000', ...params };
     const data = await apiClient.get<{ results?: Order[]; next?: string | null } | Order[]>('/orders/', queryParams);
