@@ -508,7 +508,10 @@ class DriverShiftViewSet(viewsets.ModelViewSet):
         serializer = CloseDriverShiftSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        today = timezone.localdate()
+        import datetime
+        import zoneinfo
+        kolkata_tz = zoneinfo.ZoneInfo("Asia/Kolkata")
+        today = timezone.now().astimezone(kolkata_tz).date()
         shift, _ = DriverShift.objects.get_or_create(
             driver=driver,
             date=today,
@@ -517,7 +520,9 @@ class DriverShiftViewSet(viewsets.ModelViewSet):
         from apps.payments.models import Payment
         from apps.routes.models import DriverExpense
 
-        payments = Payment.objects.filter(collected_by=driver.user, received_at__date=today)
+        day_start = datetime.datetime.combine(today, datetime.time.min).replace(tzinfo=kolkata_tz)
+        day_end = datetime.datetime.combine(today, datetime.time.max).replace(tzinfo=kolkata_tz)
+        payments = Payment.objects.filter(collected_by=driver.user, received_at__range=(day_start, day_end), status=Payment.Status.COMPLETED)
         cash_col = payments.filter(payment_method="CASH").aggregate(s=Sum("amount"))["s"] or Decimal("0.00")
         upi_col = payments.filter(payment_method="GPAY_UPI").aggregate(s=Sum("amount"))["s"] or Decimal("0.00")
         expenses = DriverExpense.objects.filter(driver=driver, date=today).aggregate(s=Sum("amount"))["s"] or Decimal("0.00")

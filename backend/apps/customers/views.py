@@ -359,11 +359,13 @@ class CustomerViewSet(viewsets.ModelViewSet):
             delta = (new_balance - current_opening).quantize(Decimal("0.01"))
             if delta != Decimal("0.00"):
                 # Create adjustment timestamped to target_date at 00:00:01+ IST (monotonically ordered across multiple edits)
+                day_start_ist = timezone.make_aware(datetime.datetime.combine(target_date, datetime.time.min), kolkata_tz)
+                day_end_ist = timezone.make_aware(datetime.datetime.combine(target_date, datetime.time.max), kolkata_tz)
                 existing_count = CreditTransaction.objects.filter(
                     customer=customer,
                     transaction_type=CreditTransaction.TransactionType.ADJUSTMENT,
                     reference_order__isnull=True,
-                    created_at__date=target_date,
+                    created_at__range=(day_start_ist, day_end_ist),
                 ).count()
                 adj_dt = datetime.datetime.combine(target_date, datetime.time(0, 0, 1)) + datetime.timedelta(seconds=existing_count)
                 adj_time = timezone.make_aware(adj_dt, kolkata_tz)

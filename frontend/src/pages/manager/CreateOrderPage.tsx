@@ -112,6 +112,8 @@ export interface OrderRow {
   submittedAt?: string;
   customerCreatedAt?: string;
   hasExistingOrders?: boolean;
+  hadSavedPayment?: boolean;
+  orderLocked?: boolean;
 }
 
 export const CreateOrderPage: React.FC = () => {
@@ -786,6 +788,8 @@ export const CreateOrderPage: React.FC = () => {
             submittedAt: existingOrder?.submitted_at,
             customerCreatedAt: cust.created_at,
             hasExistingOrders: Boolean(existingOrder || cust.has_orders),
+            hadSavedPayment: hasPayment,
+            orderLocked: Boolean(isLocked),
           };
         });
 
@@ -963,6 +967,8 @@ export const CreateOrderPage: React.FC = () => {
         submittedAt: undefined,
         status: 'IDLE',
         errorMessage: undefined,
+        hadSavedPayment: false,
+        orderLocked: false,
       }))
     );
 
@@ -1852,7 +1858,7 @@ export const CreateOrderPage: React.FC = () => {
       setError('Please select a customer shop for this row before saving.');
       return;
     }
-    if (!fin.hasOrder && fin.cash <= 0 && fin.gpay <= 0 && !row.orderId) {
+    if (!fin.hasOrder && fin.cash <= 0 && fin.gpay <= 0 && !row.orderId && !row.hadSavedPayment) {
       setError(`Please enter quantities or payment for ${row.customerName || 'the shop'} before saving.`);
       return;
     }
@@ -1928,6 +1934,8 @@ export const CreateOrderPage: React.FC = () => {
                   kubbusQty: '',
                   romaliQty: '',
                   productQuantities: {},
+                  hadSavedPayment: fin.cash > 0 || fin.gpay > 0,
+                  orderLocked: false,
                 }
               : r
           )
@@ -1950,14 +1958,16 @@ export const CreateOrderPage: React.FC = () => {
 
       if (items.length > 0) {
         if (row.orderId) {
-          order = await orderService.updateOrder(row.orderId, {
-            order_number: row.orderNumber?.trim() || undefined,
-            items,
-            driver_id: assignedDriverId || undefined,
-            shop_expense: fin.discount > 0 ? fin.discount.toFixed(2) : '0.00',
-            shop_expense_notes: fin.discount > 0 ? 'Discount / Deduction' : '',
-            notes: 'Fast wholesale daily entry (updated)',
-          });
+          if (!row.orderLocked) {
+            order = await orderService.updateOrder(row.orderId, {
+              order_number: row.orderNumber?.trim() || undefined,
+              items,
+              driver_id: assignedDriverId || undefined,
+              shop_expense: fin.discount > 0 ? fin.discount.toFixed(2) : '0.00',
+              shop_expense_notes: fin.discount > 0 ? 'Discount / Deduction' : '',
+              notes: 'Fast wholesale daily entry (updated)',
+            });
+          }
         } else {
           order = await orderService.createOrder({
             customer_id: row.customerId,
@@ -1989,7 +1999,7 @@ export const CreateOrderPage: React.FC = () => {
           r.rowId === rowId
             ? {
                 ...r,
-                status: 'SAVED',
+                status: row.orderLocked ? 'LOCKED' : 'SAVED',
                 // Keep customerBalance as Previous Due (do NOT overwrite with closing balance to prevent double-counting)
                 customerBalance: r.customerBalance,
                 orderId: order?.id || r.orderId,
@@ -1999,6 +2009,7 @@ export const CreateOrderPage: React.FC = () => {
                 createdAt: order?.created_at || r.createdAt,
                 submittedAt: order?.submitted_at || r.submittedAt,
                 hasExistingOrders: Boolean(order?.id || r.orderId || r.hasExistingOrders),
+                hadSavedPayment: fin.cash > 0 || fin.gpay > 0,
               }
             : r
         )
@@ -2379,8 +2390,8 @@ export const CreateOrderPage: React.FC = () => {
     const fin = getRowFinancials(r);
     // Has entered quantities or payments
     if (fin.hasOrder || fin.cash > 0 || fin.gpay > 0 || fin.discount > 0) return true;
-    // An existing order was modified (even if quantities are 0 / cleared)
-    if (Boolean(r.orderId)) return true;
+    // An existing order or saved payment was modified (even if quantities/payments are 0 / cleared)
+    if (Boolean(r.orderId) || Boolean(r.hadSavedPayment)) return true;
     return false;
   }, [products, pricingCache, defaultKubbusPrice, defaultRomaliPrice, getProductPriceForCustomer]);
 
@@ -3250,7 +3261,7 @@ export const CreateOrderPage: React.FC = () => {
   const handleSubmitAllOrders = async () => {
     const ordersToSubmit = rows
       .map((r) => ({ row: r, fin: getRowFinancials(r) }))
-      .filter((item) => (item.fin.hasOrder || item.fin.cash > 0 || item.fin.gpay > 0 || item.fin.discount > 0 || Boolean(item.row.orderId)) && (item.row.status === 'IDLE' || item.row.status === 'SAVING'));
+      .filter((item) => (item.fin.hasOrder || item.fin.cash > 0 || item.fin.gpay > 0 || item.fin.discount > 0 || Boolean(item.row.orderId) || Boolean(item.row.hadSavedPayment)) && (item.row.status === 'IDLE' || item.row.status === 'SAVING'));
 
     if (ordersToSubmit.length === 0) {
       setError('No new or modified orders to submit. Type or adjust quantities first.');
@@ -3351,6 +3362,8 @@ export const CreateOrderPage: React.FC = () => {
                     kubbusQty: '',
                     romaliQty: '',
                     productQuantities: {},
+                    hadSavedPayment: fin.cash > 0 || fin.gpay > 0,
+                    orderLocked: false,
                   }
                 : r
             )
@@ -3373,14 +3386,16 @@ export const CreateOrderPage: React.FC = () => {
         // Create or update order in database if line items exist
         if (items.length > 0) {
           if (row.orderId) {
-            order = await orderService.updateOrder(row.orderId, {
-              order_number: row.orderNumber?.trim() || undefined,
-              items,
-              driver_id: assignedDriverId || undefined,
-              shop_expense: fin.discount > 0 ? fin.discount.toFixed(2) : '0.00',
-              shop_expense_notes: fin.discount > 0 ? 'Discount / Deduction' : '',
-              notes: 'Fast wholesale daily entry (updated)',
-            });
+            if (!row.orderLocked) {
+              order = await orderService.updateOrder(row.orderId, {
+                order_number: row.orderNumber?.trim() || undefined,
+                items,
+                driver_id: assignedDriverId || undefined,
+                shop_expense: fin.discount > 0 ? fin.discount.toFixed(2) : '0.00',
+                shop_expense_notes: fin.discount > 0 ? 'Discount / Deduction' : '',
+                notes: 'Fast wholesale daily entry (updated)',
+              });
+            }
           } else {
             order = await orderService.createOrder({
               customer_id: row.customerId,
@@ -3412,7 +3427,7 @@ export const CreateOrderPage: React.FC = () => {
             r.rowId === row.rowId
               ? {
                   ...r,
-                  status: 'SAVED',
+                  status: row.orderLocked ? 'LOCKED' : 'SAVED',
                   // Keep customerBalance as Previous Due (do NOT overwrite with closing balance to prevent double-counting)
                   customerBalance: r.customerBalance,
                   orderId: order?.id || r.orderId,
@@ -3422,6 +3437,7 @@ export const CreateOrderPage: React.FC = () => {
                   createdAt: order?.created_at || r.createdAt,
                   submittedAt: order?.submitted_at || r.submittedAt,
                   hasExistingOrders: Boolean(order?.id || r.orderId || r.hasExistingOrders),
+                  hadSavedPayment: fin.cash > 0 || fin.gpay > 0,
                 }
               : r
           )
@@ -5955,7 +5971,7 @@ export const CreateOrderPage: React.FC = () => {
                                 handleSaveSingleRow(row.rowId);
                               }}
                               title={`Re-submit order changes for ${row.customerName || 'shop'} to database`}
-                              disabled={isSubmittingAll}
+                              disabled={isSubmittingAll || ordersLoading}
                               style={{
                                 cursor: 'pointer',
                                 padding: '3px 8px',
@@ -5982,7 +5998,7 @@ export const CreateOrderPage: React.FC = () => {
                                 handleSaveSingleRow(row.rowId);
                               }}
                               title={`Save order for ${row.customerName || 'shop'} to database`}
-                              disabled={row.status === 'SAVING'}
+                              disabled={row.status === 'SAVING' || ordersLoading}
                               className="action-pill-edit"
                               style={{
                                 cursor: 'pointer',

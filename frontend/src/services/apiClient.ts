@@ -266,24 +266,28 @@ class ApiClient {
   }
 
   private invalidateCacheForEndpoint(endpoint: string) {
-    if (endpoint.includes('/order')) {
+    if (
+      endpoint.includes('/order') ||
+      endpoint.includes('/payment') ||
+      endpoint.includes('/customer') ||
+      endpoint.includes('/deliver') ||
+      endpoint.includes('/report') ||
+      endpoint.includes('/credit')
+    ) {
       this.clearCache('order');
+      this.clearCache('payment');
+      this.clearCache('customer');
+      this.clearCache('balance');
       this.clearCache('daily-closing');
       this.clearCache('report');
       this.clearCache('credit');
-      this.clearCache('customer');
-    } else if (endpoint.includes('/customer')) {
-      this.clearCache('customer');
-      this.clearCache('balance');
-    } else if (endpoint.includes('/payment')) {
-      this.clearCache('payment');
-      this.clearCache('customer');
-      this.clearCache('daily-closing');
+      this.clearCache('deliver');
     } else if (endpoint.includes('/product')) {
       this.clearCache('product');
     } else if (endpoint.includes('/route')) {
       this.clearCache('route');
       this.clearCache('driver');
+      this.clearCache('customer');
     } else {
       this.clearCache();
     }

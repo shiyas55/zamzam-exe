@@ -16,14 +16,14 @@ export const paymentService = {
     page_size?: string;
   }): Promise<Payment[]> {
     const queryParams: Record<string, string | undefined> = { all: 'true', page_size: '2000', ...params };
-    const data = await apiClient.get<{ results?: Payment[]; next?: string | null } | Payment[]>('/payments/', queryParams);
+    const data = await apiClient.get<{ results?: Payment[]; next?: string | null } | Payment[]>('/payments/', queryParams, { bypassCache: true });
     let items = Array.isArray(data) ? data : data.results || [];
     let nextUrl = !Array.isArray(data) ? data.next : null;
     while (nextUrl) {
       try {
         const parsed = new URL(nextUrl, window.location.origin);
         const endpoint = parsed.pathname.replace(/^\/api\/v1/, '') + parsed.search;
-        const pageRes: any = await apiClient.get(endpoint);
+        const pageRes: any = await apiClient.get(endpoint, undefined, { bypassCache: true });
         if (Array.isArray(pageRes)) {
           items = items.concat(pageRes);
           break;

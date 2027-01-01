@@ -10,14 +10,14 @@ export const customerService = {
       params.all = 'true';
       params.page_size = '2000';
     }
-    const data = await apiClient.get<{ results?: Customer[]; next?: string | null } | Customer[]>('/customers/', params);
+    const data = await apiClient.get<{ results?: Customer[]; next?: string | null } | Customer[]>('/customers/', params, { bypassCache: true });
     let items = Array.isArray(data) ? data : data.results || [];
     let nextUrl = !Array.isArray(data) ? data.next : null;
     while (nextUrl) {
       try {
         const parsed = new URL(nextUrl, window.location.origin);
         const endpoint = parsed.pathname.replace(/^\/api\/v1/, '') + parsed.search;
-        const pageRes: any = await apiClient.get(endpoint);
+        const pageRes: any = await apiClient.get(endpoint, undefined, { bypassCache: true });
         if (Array.isArray(pageRes)) {
           items = items.concat(pageRes);
           break;

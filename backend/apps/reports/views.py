@@ -37,7 +37,7 @@ def resolve_date_range(request):
     - custom: start_date, end_date (YYYY-MM-DD), or single date
     Returns: (start_date: date, end_date: date, preset_name: str)
     """
-    today = timezone.localdate()
+    today = timezone.now().astimezone(KOLKATA_TZ).date()
     preset = request.query_params.get("date_preset", "today").lower()
     start_date_param = request.query_params.get("start_date")
     end_date_param = request.query_params.get("end_date")
@@ -331,13 +331,13 @@ class DashboardSummaryView(APIView):
             .values("order_date")
             .annotate(total_sales=Sum("total_amount"), orders_count=Count("id"))
         }
+        trend_pay_start, trend_pay_end = ist_datetime_range(trend_start, end_date)
         trend_payments_by_day = {}
         for row in Payment.objects.filter(
-            received_at__date__gte=trend_start,
-            received_at__date__lte=end_date,
+            received_at__range=(trend_pay_start, trend_pay_end),
             status=Payment.Status.COMPLETED,
         ).values("received_at", "amount"):
-            d_local = timezone.localdate(row["received_at"])
+            d_local = row["received_at"].astimezone(KOLKATA_TZ).date()
             trend_payments_by_day[d_local] = trend_payments_by_day.get(d_local, Decimal("0.00")) + (row["amount"] or Decimal("0.00"))
 
         trend_expenses_by_day = {
@@ -468,8 +468,7 @@ class DriverPerformanceReportView(APIView):
             # Collections in range
             pay_qs = Payment.objects.filter(
                 collected_by=d.user,
-                received_at__date__gte=start_date,
-                received_at__date__lte=end_date,
+                received_at__range=ist_datetime_range(start_date, end_date),
                 status=Payment.Status.COMPLETED,
             )
             cash = pay_qs.filter(payment_method=Payment.Method.CASH).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
@@ -565,8 +564,7 @@ class DriverDetailReportView(APIView):
         # Collections
         pay_qs = Payment.objects.filter(
             collected_by=driver.user,
-            received_at__date__gte=start_date,
-            received_at__date__lte=end_date,
+            received_at__range=ist_datetime_range(start_date, end_date),
             status=Payment.Status.COMPLETED,
         ).select_related("customer").order_by("-received_at")
 
@@ -643,7 +641,7 @@ class OutstandingCreditReportView(APIView):
 
     @extend_schema(responses={200: drf_serializers.DictField()})
     def get(self, request):
-        today = timezone.localdate()
+        today = timezone.now().astimezone(KOLKATA_TZ).date()
         route_id = request.query_params.get("route")
         aging_filter = request.query_params.get("aging_bucket")
         search_query = request.query_params.get("search", "").strip()
@@ -763,7 +761,7 @@ class CollectionReportView(APIView):
                 qs = qs.filter(Q(collected_by_id=driver_param) | Q(collected_by__driver_profile__id=driver_param))
 
         # Date filter
-        qs = qs.filter(received_at__date__gte=start_date, received_at__date__lte=end_date)
+        qs = qs.filter(received_at__range=ist_datetime_range(start_date, end_date))
 
         # Route filter
         route_param = request.query_params.get("route")
@@ -888,8 +886,7 @@ class DriverCollectionReportView(APIView):
             # Collections
             pay_qs = Payment.objects.filter(
                 collected_by=d.user,
-                received_at__date__gte=start_date,
-                received_at__date__lte=end_date,
+                received_at__range=ist_datetime_range(start_date, end_date),
                 status=Payment.Status.COMPLETED,
             )
             cash = pay_qs.filter(payment_method=Payment.Method.CASH).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
@@ -960,8 +957,7 @@ class DailyFinancialSummaryView(APIView):
 
         # Collections
         pay_qs = Payment.objects.filter(
-            received_at__date__gte=start_date,
-            received_at__date__lte=end_date,
+            received_at__range=ist_datetime_range(start_date, end_date),
             status=Payment.Status.COMPLETED,
         )
         cash_collected = pay_qs.filter(payment_method=Payment.Method.CASH).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
@@ -990,8 +986,7 @@ class DailyFinancialSummaryView(APIView):
         # Credit generated from credit sales in period
         credit_sales = CreditTransaction.objects.filter(
             transaction_type=CreditTransaction.TransactionType.CREDIT_SALE,
-            created_at__date__gte=start_date,
-            created_at__date__lte=end_date,
+            created_at__range=ist_datetime_range(start_date, end_date),
         ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
 
         # Active customer current balance snapshot
@@ -1032,7 +1027,7 @@ class DailyClosingView(APIView):
         from apps.reports.models import DailyClosing
         from apps.credits.models import CreditTransaction
 
-        today = timezone.localdate()
+        today = timezone.now().astimezone(KOLKATA_TZ).date()
         date_param = request.query_params.get("date")
         target_date = today
         if date_param:
@@ -1164,7 +1159,7 @@ class DailyClosingView(APIView):
         from apps.reports.models import DailyClosing
         from apps.credits.models import CreditTransaction
 
-        today = timezone.localdate()
+        today = timezone.now().astimezone(KOLKATA_TZ).date()
         date_param = request.data.get("date")
         target_date = today
         if date_param:
@@ -1275,7 +1270,7 @@ class ReopenDailyClosingView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        today = timezone.localdate()
+        today = timezone.now().astimezone(KOLKATA_TZ).date()
         date_param = request.data.get("date")
         target_date = today
         if date_param:
@@ -1333,7 +1328,7 @@ class DailyOpenView(APIView):
     def post(self, request):
         from apps.reports.models import DailyClosing
 
-        today = timezone.localdate()
+        today = timezone.now().astimezone(KOLKATA_TZ).date()
         date_param = request.data.get("date")
         target_date = today
         if date_param:

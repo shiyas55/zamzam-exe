@@ -350,7 +350,12 @@ class DriverShiftSerializer(serializers.ModelSerializer):
                     if is_deliv:
                         delivered_romali += item.quantity
 
-        payments = Payment.objects.filter(collected_by=obj.driver.user, received_at__date=obj.date)
+        import datetime
+        import zoneinfo
+        kolkata_tz = zoneinfo.ZoneInfo("Asia/Kolkata")
+        day_start = datetime.datetime.combine(obj.date, datetime.time.min).replace(tzinfo=kolkata_tz)
+        day_end = datetime.datetime.combine(obj.date, datetime.time.max).replace(tzinfo=kolkata_tz)
+        payments = Payment.objects.filter(collected_by=obj.driver.user, received_at__range=(day_start, day_end), status=Payment.Status.COMPLETED)
         cash_col = payments.filter(payment_method="CASH").aggregate(s=Sum("amount"))["s"] or Decimal("0.00")
         upi_col = payments.filter(payment_method="GPAY_UPI").aggregate(s=Sum("amount"))["s"] or Decimal("0.00")
 
